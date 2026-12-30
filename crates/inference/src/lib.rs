@@ -19,7 +19,17 @@ pub fn runtime_path() -> Result<PathBuf> {
     };
     Ok(std::env::current_exe()?.with_file_name(file))
 }
+/// ORT 1.24 permits exactly one environment per process. Keep a strong reference
+/// across preview, recording, and subsequent meetings. Serialize first use and
+/// leave the slot empty on setup failure so a repaired DLL can be retried.
 pub fn environment() -> Result<Environment> {
+    static ENV: std::sync::Mutex<Option<Environment>> = std::sync::Mutex::new(None);
+    let mut slot = ENV
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(env) = slot.as_ref() {
+        return Ok(env.clone());
+    }
     let path = runtime_path()?;
     ensure!(
         path.is_file(),
@@ -30,6 +40,7 @@ pub fn environment() -> Result<Environment> {
         .with_telemetry(false)
         .build()?;
     env.set_log_level(LogLevel::Error);
+    *slot = Some(env.clone());
     Ok(env)
 }
 

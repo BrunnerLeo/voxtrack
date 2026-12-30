@@ -1,0 +1,468 @@
+//! Real model regression tests on explicit, licensed inputs. See tests/README.md.
+//! No default capture, fixtures in Git, or persistent biometric gallery.
+use anyhow::{Context, Result, ensure};
+use common::{Backend, Language, ProfileId, Segment};
+use engine::{Cache, Engine, Monitor, Phase, Replay, Settings};
+use face_tracking::Detector;
+use inference::catalog::Library;
+use std::{
+    env,
+    fs::{self, File},
+    io::{BufReader, BufWriter, Read, Write},
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+use synchronization::SPEAKING;
+use video_capture::Frame;
+
+const WIDTH: usize = 640;
+const HEIGHT: usize = 360;
+const STRIDE: usize = WIDTH * HEIGHT * 3;
+
+struct Lab {
+    root: tempfile::TempDir,
+    fixtures: PathBuf,
+    cfg: Settings,
+    cache: Cache,
+}
+impl Lab {
+    fn new() -> Result<Self> {
+        transcription::init_logging();
+        let root = tempfile::tempdir()?;
+        let fixtures =
+            PathBuf::from(env::var_os("VOXTRACK_FIXTURES").context("Set VOXTRACK_FIXTURES")?);
+        let source = Library::new(env::var_os("VOXTRACK_MODELS").context("Set VOXTRACK_MODELS")?);
+        let cfg = Settings {
+            storage: root.path().join("store"),
+            ..Settings::default()
+        };
+        let library = cfg.library();
+        fs::create_dir_all(library.root())?;
+        for id in ["small", "yunet", "sface", "light-asd"] {
+            let file = source.verified(id)?;
+            let target = library.path(id)?;
+            if fs::hard_link(&file, &target).is_err() {
+                fs::copy(file, target)?;
+            }
+        }
+        Ok(Self {
+            root,
+            fixtures,
+            cfg,
+            cache: Cache::default(),
+        })
+    }
+    fn start(&self, stem: &Path, record: bool) -> Result<Engine> {
+        let replay = Replay {
+            stem: stem.into(),
+            width: WIDTH,
+            height: HEIGHT,
+            repeats: 1,
+        };
+        replay.validate(true)?;
+        Engine::start(self.cfg.clone(), record, Some(replay), self.cache.clone())
+    }
+    fn enroll(&self, append: Option<ProfileId>) -> Result<ProfileId> {
+        let mut engine = self.start(&self.fixtures.join("en"), false)?;
+        let mut requested = false;
+        let begin = Instant::now();
+        let id = loop {
+            let s = engine.monitor();
+            ensure!(
+                !engine.is_done() && begin.elapsed() < Duration::from_secs(30),
+                "Enrollment failed. {}",
+                s.message
+            );
+            if let Some(e) = engine.problem() {
+                anyhow::bail!("Enrollment worker error. {e}");
+            }
+            if !requested
+                && s.elapsed > 450
+                && let Some(f) = s.faces.iter().find(|f| !f.ambiguous)
+            {
+                ensure!(
+                    engine
+                        .enroll(f.track, f.since, append, "Test A", false)
+                        .is_err()
+                );
+                // Licensed fixture only, entirely inside this test's TempDir.
+                engine.enroll(f.track, f.since, append, "Test A", true)?;
+                requested = true;
+            }
+            if let Some(id) = s.saved_profile {
+                break id;
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        engine.stop();
+        engine.join();
+        ensure!(engine.monitor().phase == Phase::Stopped);
+        Ok(id)
+    }
+    fn preview_recognition(&self, lang: &str, expected: Option<ProfileId>) -> Result<()> {
+        let mut e = self.start(&self.fixtures.join(lang), false)?;
+        let begin = Instant::now();
+        let mut sampled = 0;
+        let mut hits = 0;
+        loop {
+            let s = e.monitor();
+            if s.elapsed >= 3600 || e.is_done() {
+                break;
+            }
+            ensure!(begin.elapsed() < Duration::from_secs(25), "Preview timeout");
+            if let Some(error) = e.problem() {
+                anyhow::bail!("{error}");
+            }
+            if s.elapsed > 1200 {
+                for f in &s.faces {
+                    sampled += 1;
+                    if f.profile == expected {
+                        hits += 1
+                    }
+                    if expected.is_none() {
+                        ensure!(f.profile.is_none(), "False match on negative control");
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        e.stop();
+        e.join();
+        ensure!(
+            sampled >= 10 && hits * 2 >= sampled,
+            "Recognition control failed. {hits}/{sampled}"
+        );
+        println!(
+            "Recognition control {lang} expected_known={} agreement={hits}/{sampled}",
+            expected.is_some()
+        );
+        Ok(())
+    }
+    fn session(&self, stem: &Path, mut observe: impl FnMut(&Monitor)) -> Result<Vec<Segment>> {
+        let mut e = self.start(stem, true)?;
+        let begin = Instant::now();
+        let mut last = None;
+        while !e.is_done() {
+            ensure!(
+                begin.elapsed() < Duration::from_secs(70),
+                "Scene did not shut down"
+            );
+            let s = e.monitor();
+            if last != Some(s.elapsed) {
+                observe(&s);
+                last = Some(s.elapsed);
+            }
+            if let Some(w) = e.problem() {
+                anyhow::bail!("Worker reported {w}");
+            }
+            thread::sleep(Duration::from_millis(24));
+        }
+        e.join();
+        let s = e.monitor();
+        ensure!(s.phase == Phase::Stopped, "Scene failed. {}", s.message);
+        ensure!(s.metrics.dropped_audio == 0 && s.metrics.dropped_windows == 0);
+        let store = session_store::Store::open(&self.cfg.storage)?;
+        let id = s.session.context("Missing session ID")?;
+        let rows = store.load(id)?;
+        ensure!(e.new_segments(0) == rows, "Reloaded transcript mismatch");
+        if self.cfg.keep_audio {
+            let file = hound::WavReader::open(store.audio_path(id))?;
+            ensure!(
+                file.spec().sample_rate == 16000
+                    && file.duration() >= 159744
+                    && file.duration() <= 160256
+            );
+        }
+        Ok(rows)
+    }
+}
+
+#[test]
+#[ignore = "licensed AV and all four selected models"]
+fn consent_persistence_reopen_append_disable_reject_and_forget() -> Result<()> {
+    let mut lab = Lab::new()?;
+    let id = lab.enroll(None)?;
+    ensure!(lab.enroll(Some(id))? == id);
+    let mut profiles = identity_store::Store::open(&lab.cfg.storage)?;
+    ensure!(profiles.list()?[0].samples.len() == 2 * face_recognition::MIN_SAMPLES);
+    lab.preview_recognition("en", None)?;
+    lab.cfg.recognize = true;
+    lab.preview_recognition("en", Some(id))?;
+    lab.preview_recognition("de", None)?;
+    profiles.edit(id, "Test A", false)?;
+    lab.preview_recognition("en", None)?;
+    profiles.edit(id, "Renamed", true)?;
+    lab.cfg.keep_audio = true;
+    lab.cfg.language = Language::English;
+    let rows = lab.session(&lab.fixtures.join("en"), |_| {})?;
+    let count = rows
+        .iter()
+        .filter(|r| r.speaker.profile == Some(id) && r.speaker.name == "Renamed")
+        .count();
+    println!(
+        "Persisted name applied to {count}/{} transcript segments",
+        rows.len()
+    );
+    ensure!(count > 0, "No matched speaker reached the transcript");
+    profiles.remove(id)?;
+    ensure!(profiles.list()?.is_empty());
+    lab.preview_recognition("en", None)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scene {
+    Alternating,
+    Overlap,
+    Three,
+    Dark,
+    OffCamera,
+    Silent,
+    Noise,
+}
+fn audio(path: &Path) -> Result<Vec<i16>> {
+    let mut wav = hound::WavReader::open(path)?;
+    Ok(wav.samples::<i16>().collect::<Result<Vec<_>, _>>()?)
+}
+fn first_center(detector: &mut Detector, frame: Frame) -> Result<usize> {
+    let d = detector.detect(&frame, 0.70)?;
+    Ok(d.first().context("No face in first frame")?.rect.center()[0].round() as usize)
+}
+fn tile(
+    output: &mut [u8],
+    source: &[u8],
+    source_width: usize,
+    center: usize,
+    index: usize,
+    n: usize,
+) {
+    let target_x = index * WIDTH / n;
+    let width = (index + 1) * WIDTH / n - target_x;
+    let left = center.saturating_sub(width / 2).min(source_width - width);
+    for y in 0..HEIGHT {
+        let from = (source_width * y + left) * 3;
+        let to = (WIDTH * y + target_x) * 3;
+        output[to..to + width * 3].copy_from_slice(&source[from..from + width * 3]);
+    }
+}
+/// Generate composites only in the temporary test directory. Keep source timing.
+fn assemble(lab: &Lab, scene: Scene) -> Result<PathBuf> {
+    let dir = &lab.fixtures;
+    let stem = lab.root.path().join(format!("{scene:?}"));
+    let en = audio(&dir.join("en.wav"))?;
+    let de = audio(&dir.join("de.wav"))?;
+    let mut wav = hound::WavWriter::create(
+        stem.with_extension("wav"),
+        hound::WavSpec {
+            sample_rate: 16000,
+            channels: 1,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )?;
+    let n = if matches!(scene, Scene::Silent | Scene::Noise) {
+        100
+    } else {
+        250
+    };
+    let mut rng = 3181u32;
+    for i in 0..n * 640 {
+        let sample = match scene {
+            Scene::Alternating | Scene::Three if i >= 80000 => de[i],
+            Scene::Overlap => ((i32::from(en[i]) + i32::from(de[i])) / 2) as i16,
+            Scene::Silent => 0,
+            Scene::Noise => {
+                rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                (rng >> 16) as i16 / 24
+            }
+            _ => en[i],
+        };
+        wav.write_sample(sample)?;
+    }
+    wav.finalize()?;
+    let mut a = BufReader::new(File::open(dir.join("en.rgb"))?);
+    let mut b = BufReader::new(File::open(dir.join("de.rgb"))?);
+    let mut out = BufWriter::new(File::create(stem.with_extension("rgb"))?);
+    let mut left = vec![0; STRIDE];
+    let mut right = vec![0; STRIDE];
+    let mut tile_frame = vec![110; STRIDE];
+    let mut centers = [0; 3];
+    let third = image::open(dir.join("astronaut.png"))?.into_rgb8();
+    let mut still = Vec::new();
+    for t in 0..n {
+        a.read_exact(&mut left)?;
+        b.read_exact(&mut right)?;
+        if t == 0 && matches!(scene, Scene::Alternating | Scene::Three | Scene::Overlap) {
+            let ort = inference::environment()?;
+            let mut det =
+                Detector::load(&ort, &lab.cfg.library().verified("yunet")?, Backend::Cpu)?;
+            centers[0] = first_center(&mut det, Frame::from_rgb(0, WIDTH, HEIGHT, left.clone())?)?;
+            centers[1] = first_center(&mut det, Frame::from_rgb(0, WIDTH, HEIGHT, right.clone())?)?;
+            centers[2] = first_center(
+                &mut det,
+                Frame::from_rgb(0, 512, 512, third.as_raw().clone())?,
+            )?;
+            still.clone_from(&right);
+        }
+        match scene {
+            Scene::Alternating | Scene::Three | Scene::Overlap => {
+                let columns = if scene == Scene::Three { 3 } else { 2 };
+                if t == 125 {
+                    still.clone_from(&left);
+                }
+                let both = scene == Scene::Overlap;
+                tile(
+                    &mut tile_frame,
+                    if t < 125 || both { &left } else { &still },
+                    WIDTH,
+                    centers[0],
+                    0,
+                    columns,
+                );
+                tile(
+                    &mut tile_frame,
+                    if t >= 125 || both { &right } else { &still },
+                    WIDTH,
+                    centers[1],
+                    1,
+                    columns,
+                );
+                if columns == 3 {
+                    tile(&mut tile_frame, third.as_raw(), 512, centers[2], 2, columns);
+                }
+            }
+            Scene::Dark => {
+                for (dst, src) in tile_frame.iter_mut().zip(&left) {
+                    *dst = *src / 16;
+                }
+            }
+            Scene::OffCamera => {}
+            Scene::Silent | Scene::Noise => tile_frame.copy_from_slice(&left),
+        }
+        out.write_all(&tile_frame)?;
+    }
+    out.flush()?;
+    Ok(stem)
+}
+#[derive(Default)]
+struct Seen {
+    observations: usize,
+    all: usize,
+    active: [usize; 3],
+    wrong: usize,
+    simultaneous: usize,
+    samples: [Vec<f32>; 3],
+}
+impl Seen {
+    fn add(&mut self, s: &Monitor, scene: Scene, n: usize) {
+        if s.elapsed < 1350 || (4900..6200).contains(&s.elapsed) {
+            return;
+        }
+        self.observations += 1;
+        if s.faces.len() >= n {
+            self.all += 1;
+        }
+        let mut speaking = 0;
+        for f in &s.faces {
+            let col = ((f.rect.center()[0] * n as f32 / WIDTH as f32) as usize).min(n - 1);
+            if f.scored_at.is_some() {
+                self.samples[col].push(f.probability);
+            }
+            if !f.uncertain && f.probability >= SPEAKING {
+                self.active[col] += 1;
+                speaking += 1;
+                if scene != Scene::Overlap && col != usize::from(s.elapsed >= 5000) {
+                    self.wrong += 1;
+                }
+            }
+        }
+        if speaking >= 2 {
+            self.simultaneous += 1;
+        }
+    }
+}
+#[test]
+#[ignore = "licensed composites, real detection, AV and ASR"]
+fn two_alternating_three_visible_and_simultaneous() -> Result<()> {
+    let lab = Lab::new()?;
+    for scene in [Scene::Alternating, Scene::Three, Scene::Overlap] {
+        let stem = assemble(&lab, scene)?;
+        let n = if scene == Scene::Three { 3 } else { 2 };
+        let mut seen = Seen::default();
+        let rows = lab.session(&stem, |s| seen.add(s, scene, n))?;
+        let attributed = rows.iter().filter(|r| r.speaker.track.is_some()).count();
+        let max: Vec<_> = seen
+            .samples
+            .iter()
+            .map(|x| x.iter().copied().fold(0., f32::max))
+            .collect();
+        println!(
+            "{scene:?} all_faces={}/{} speaking_polls={:?} wrong_side={} simultaneous={} peak={max:?} attributed={attributed}/{}",
+            seen.all,
+            seen.observations,
+            seen.active,
+            seen.wrong,
+            seen.simultaneous,
+            rows.len()
+        );
+        ensure!(
+            seen.all > 10 && seen.all * 2 >= seen.observations && !rows.is_empty(),
+            "Missing detections or speech"
+        );
+        ensure!(
+            seen.active[0] > 0 && seen.active[1] > 0,
+            "Could not activate both faces"
+        );
+        ensure!(seen.active[2] == 0, "Static distractor falsely highlighted");
+        if scene != Scene::Overlap {
+            ensure!(
+                seen.wrong * 10 < seen.active.iter().sum::<usize>(),
+                "Too many wrong-side highlights"
+            );
+            ensure!(attributed > 0, "No visible speaker attribution");
+        } else {
+            ensure!(seen.simultaneous > 0, "No overlapping speakers detected");
+            ensure!(attributed < rows.len(), "Expected ambiguous speech");
+        }
+    }
+    Ok(())
+}
+#[test]
+#[ignore = "licensed controls for audio and lighting"]
+fn off_camera_dark_silent_mouth_and_background_noise() -> Result<()> {
+    let mut lab = Lab::new()?;
+    lab.cfg.language = Language::English;
+    for scene in [Scene::OffCamera, Scene::Dark, Scene::Silent, Scene::Noise] {
+        let stem = assemble(&lab, scene)?;
+        let mut active = 0;
+        let mut seen = 0;
+        let rows = lab.session(&stem, |s| {
+            if !s.faces.is_empty() {
+                seen += 1;
+            }
+            if s.faces
+                .iter()
+                .any(|f| !f.uncertain && f.probability >= SPEAKING)
+            {
+                active += 1;
+            }
+        })?;
+        let off = rows
+            .iter()
+            .filter(|s| s.speaker.name == "Off-camera")
+            .count();
+        println!(
+            "{scene:?} rows={} off_camera={off} visible_polls={seen} active_polls={active}",
+            rows.len()
+        );
+        match scene {
+            Scene::OffCamera => ensure!(off > 0 && rows.iter().all(|s| s.speaker.track.is_none())),
+            Scene::Dark => {
+                ensure!(!rows.is_empty() && rows.iter().all(|s| s.speaker.name == "Unknown"))
+            }
+            Scene::Silent | Scene::Noise => ensure!(seen > 10 && rows.is_empty() && active == 0),
+            _ => unreachable!(),
+        }
+    }
+    Ok(())
+}

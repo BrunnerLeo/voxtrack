@@ -13,6 +13,7 @@ pub(super) struct Review {
     static_only: bool,
     frames: Vec<f32>,
     captured: bool,
+    preview_clicked: bool,
     events: std::collections::VecDeque<egui::Event>,
 }
 impl Review {
@@ -52,6 +53,7 @@ impl Review {
             static_only,
             frames: vec![],
             captured: false,
+            preview_clicked: false,
             events: Default::default(),
         }))
     }
@@ -202,7 +204,25 @@ impl Desktop {
                 }
                 ensure!(self.files.len() == 4, "Offline model installation failed");
                 self.toast = None;
-                snapshot!("ready");
+                if !q.preview_clicked {
+                    snapshot!("ready");
+                    q.click(ctx, "preview")?;
+                    q.preview_clicked = true;
+                    q.captured = false;
+                    q.due = Instant::now() + Duration::from_millis(250);
+                    return Ok(());
+                }
+                ensure!(self.run.is_some(), "Camera preview failed");
+                if self.monitor.faces.is_empty() {
+                    return Ok(());
+                }
+                ensure!(
+                    self.monitor.phase == Phase::Preview
+                        && !self.monitor.mic_ok
+                        && self.monitor.session.is_none(),
+                    "Preview opened the microphone or a session"
+                );
+                snapshot!("preview");
                 q.click(ctx, "record")?;
             }
             8 => {

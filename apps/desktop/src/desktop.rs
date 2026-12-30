@@ -309,9 +309,9 @@ impl Desktop {
                 self.camera = None;
                 self.frame_at = None;
             }
-            if monitor.session.is_some()
+            if let Some(session_id) = monitor.session
                 && self.transcript.session.is_none()
-                && let Err(e) = self.refresh_current(monitor.session.unwrap())
+                && let Err(e) = self.refresh_current(session_id)
             {
                 self.error(e);
             }
@@ -324,6 +324,9 @@ impl Desktop {
             }
             if let Some(problem) = problem {
                 self.error(problem);
+            }
+            if monitor.saved_profile.is_none() {
+                self.last_saved = None;
             }
             if monitor.saved_profile.is_some() && monitor.saved_profile != self.last_saved {
                 self.last_saved = monitor.saved_profile;

@@ -33,3 +33,9 @@ vulkan = ["transcription/vulkan"]
 
 [dev-dependencies]
 tracing-subscriber.workspace = true
+
+image.workspace = true
+
+[[test]]
+name = "scenes"
+path = "../../tests/scenes.rs"

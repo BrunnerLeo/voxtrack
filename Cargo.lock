@@ -1024,6 +1024,7 @@ dependencies = [
  "face-tracking",
  "hound",
  "identity-store",
+ "image",
  "inference",
  "parking_lot",
  "serde",
