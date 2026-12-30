@@ -170,3 +170,9 @@
 - Shift-click ranges now follow the visible search matches in either direction. Clearing selection and changing a filter drop the old anchor. Hidden intervening lines can no longer be changed by a range action. The no-results message also appears while live partial speech is available.
 - The desktop checks worker completion before taking its last monitor snapshot so a terminal error cannot disappear in a race. All six desktop tests passed, including a 3,600-row, two-hour synthetic layout, German search, speaker filter, time navigation and range regression tests. Release Clippy passed.
 - A separate low-latency evaluation exposed 60.4% German and 39.8% English word error on the development sample. The original shortened encoder setting needs revision for final lines. Balanced is the current recommended mode.
+
+## Failure recovery and attribution controls
+
+- Failed workers leave the session marked Interrupted. A controlled SQLite failure on the second insert preserved the first line and a subsequent clean session succeeded. Invalid replay files are checked before starting a new session.
+- Five licensed integration tests passed in 137.61 s, including the intentional autosave failure. After attenuation by a factor of 64, 35 English words were transcribed and 17 received a visual speaker. Quiet white noise produced no speech or active highlights.
+- The two- and three-person composites each had 16 matched left and one matched right word in stable scoring intervals. No scored words went to the wrong side. Evidence for the second speaker is limited. The simultaneous mix had 130 concurrent activation polls. These controls cover mechanics with two short inputs and a still image. They do not measure conversational speaker error rates.

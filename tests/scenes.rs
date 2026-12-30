@@ -1,11 +1,12 @@
 //! Real model regression tests on explicit, licensed inputs. See tests/README.md.
 //! No default capture, fixtures in Git, or persistent biometric gallery.
 use anyhow::{Context, Result, ensure};
-use common::{Backend, Language, ProfileId, Segment};
+use common::{Backend, Language, ProfileId, Segment, TrackId};
 use engine::{Cache, Engine, Monitor, Phase, Replay, Settings};
 use face_tracking::Detector;
 use inference::catalog::Library;
 use std::{
+    collections::HashMap,
     env,
     fs::{self, File},
     io::{BufReader, BufWriter, Read, Write},
@@ -219,6 +220,8 @@ enum Scene {
     OffCamera,
     Silent,
     Noise,
+    Quiet,
+    QuietNoise,
 }
 fn audio(path: &Path) -> Result<Vec<i16>> {
     let mut wav = hound::WavReader::open(path)?;
@@ -260,7 +263,7 @@ fn assemble(lab: &Lab, scene: Scene) -> Result<PathBuf> {
             sample_format: hound::SampleFormat::Int,
         },
     )?;
-    let n = if matches!(scene, Scene::Silent | Scene::Noise) {
+    let n = if matches!(scene, Scene::Silent | Scene::Noise | Scene::QuietNoise) {
         100
     } else {
         250
@@ -271,9 +274,10 @@ fn assemble(lab: &Lab, scene: Scene) -> Result<PathBuf> {
             Scene::Alternating | Scene::Three if i >= 80000 => de[i],
             Scene::Overlap => ((i32::from(en[i]) + i32::from(de[i])) / 2) as i16,
             Scene::Silent => 0,
-            Scene::Noise => {
+            Scene::Quiet => en[i] / 64,
+            Scene::Noise | Scene::QuietNoise => {
                 rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
-                (rng >> 16) as i16 / 24
+                (rng >> 16) as i16 / if scene == Scene::Noise { 24 } else { 1536 }
             }
             _ => en[i],
         };
@@ -337,7 +341,9 @@ fn assemble(lab: &Lab, scene: Scene) -> Result<PathBuf> {
                 }
             }
             Scene::OffCamera => {}
-            Scene::Silent | Scene::Noise => tile_frame.copy_from_slice(&left),
+            Scene::Silent | Scene::Noise | Scene::Quiet | Scene::QuietNoise => {
+                tile_frame.copy_from_slice(&left)
+            }
         }
         out.write_all(&tile_frame)?;
     }
@@ -352,8 +358,39 @@ struct Seen {
     wrong: usize,
     simultaneous: usize,
     samples: [Vec<f32>; 3],
+    tracks: HashMap<TrackId, [usize; 3]>,
 }
 impl Seen {
+    /// Check the persisted word labels as well as the live highlights. The
+    /// tiles have fixed positions, so a track spanning two tiles is unsafe.
+    fn word_assignments(&self, rows: &[Segment]) -> Result<([usize; 2], usize, usize)> {
+        let mut matched = [0; 2];
+        let mut wrong = 0;
+        let mut withheld = 0;
+        for row in rows {
+            ensure!(
+                row.speaker.profile.is_none(),
+                "Unenrolled track assigned a stored profile"
+            );
+            for w in &row.words {
+                let t = w.start + (w.end - w.start) / 2;
+                if t < 1350 || (4900..6200).contains(&t) {
+                    continue;
+                }
+                let expected = usize::from(t >= 5000);
+                let Some(counts) = row.speaker.track.and_then(|id| self.tracks.get(&id)) else {
+                    withheld += 1;
+                    continue;
+                };
+                if counts[expected] > 0 && counts.iter().sum::<usize>() == counts[expected] {
+                    matched[expected] += 1;
+                } else {
+                    wrong += 1;
+                }
+            }
+        }
+        Ok((matched, wrong, withheld))
+    }
     fn add(&mut self, s: &Monitor, scene: Scene, n: usize) {
         if s.elapsed < 1350 || (4900..6200).contains(&s.elapsed) {
             return;
@@ -365,6 +402,7 @@ impl Seen {
         let mut speaking = 0;
         for f in &s.faces {
             let col = ((f.rect.center()[0] * n as f32 / WIDTH as f32) as usize).min(n - 1);
+            self.tracks.entry(f.track).or_default()[col] += 1;
             if f.scored_at.is_some() {
                 self.samples[col].push(f.probability);
             }
@@ -420,6 +458,18 @@ fn two_alternating_three_visible_and_simultaneous() -> Result<()> {
                 "Too many wrong-side highlights"
             );
             ensure!(attributed > 0, "No visible speaker attribution");
+            let (matched, wrong, withheld) = seen.word_assignments(&rows)?;
+            println!(
+                "{scene:?} stable_words_per_side={matched:?} wrong_side_words={wrong} unassigned_or_unseen={withheld}"
+            );
+            ensure!(
+                matched.iter().all(|n| *n > 0),
+                "Expected final word attribution on each side"
+            );
+            ensure!(
+                wrong == 0,
+                "A final word was assigned to the wrong visual track"
+            );
         } else {
             ensure!(seen.simultaneous > 0, "No overlapping speakers detected");
             ensure!(attributed < rows.len(), "Expected ambiguous speech");
@@ -464,5 +514,72 @@ fn off_camera_dark_silent_mouth_and_background_noise() -> Result<()> {
             _ => unreachable!(),
         }
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "quiet licensed speech and generated quiet noise"]
+fn quiet_voice_preserves_attribution_and_rejects_quiet_noise() -> Result<()> {
+    let lab = Lab::new()?;
+    for scene in [Scene::Quiet, Scene::QuietNoise] {
+        let stem = assemble(&lab, scene)?;
+        let mut active = 0;
+        let rows = lab.session(&stem, |s| {
+            active += usize::from(
+                s.faces
+                    .iter()
+                    .any(|f| !f.uncertain && f.probability >= SPEAKING),
+            );
+        })?;
+        let words: usize = rows.iter().map(|r| r.words.len()).sum();
+        let visual: usize = rows
+            .iter()
+            .filter(|r| r.speaker.track.is_some())
+            .map(|r| r.words.len())
+            .sum();
+        println!("{scene:?} words={words} visible_speaker_words={visual} active_polls={active}");
+        if scene == Scene::Quiet {
+            ensure!(
+                words >= 12 && visual > 0 && active > 0,
+                "Quiet speech or speaker assignment lost"
+            );
+        } else {
+            ensure!(
+                words == 0 && active == 0,
+                "Low-level white noise became speech"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "licensed replay and temporary SQLite fault injection"]
+fn failed_autosave_is_interrupted_and_preserves_earlier_lines() -> Result<()> {
+    let mut lab = Lab::new()?;
+    lab.cfg.use_camera = false;
+    let store = session_store::Store::open(&lab.cfg.storage)?;
+    // Reject a later speech batch. This database was created for this test
+    // only and the trigger is dropped before retrying an independent session.
+    let db = identity_store::open_database(&lab.cfg.storage.join("sessions.sqlite"))?;
+    db.execute_batch(
+        "CREATE TRIGGER fail_second_line BEFORE INSERT ON segments
+        WHEN NEW.seq >= 1 BEGIN SELECT RAISE(ABORT, 'intentional write failure'); END;",
+    )?;
+    let stem = lab.fixtures.join("en");
+    let mut engine = lab.start(&stem, true)?;
+    engine.join();
+    let result = engine.monitor();
+    ensure!(result.phase == Phase::Failed && result.message.contains("Autosave failed"));
+    let id = result.session.context("Missing interrupted session")?;
+    let history = store.history()?;
+    ensure!(history.len() == 1 && history[0].id == id && !history[0].finished);
+    ensure!(history[0].count == 1 && !history[0].recorded);
+    let earlier = store.load(id)?;
+    ensure!(earlier.len() == 1 && earlier == engine.new_segments(0));
+    db.execute_batch("DROP TRIGGER fail_second_line")?;
+    let rows = lab.session(&stem, |_| {})?;
+    ensure!(rows.len() > 1 && store.history()?[0].finished);
+    ensure!(store.load(id)? == earlier);
     Ok(())
 }

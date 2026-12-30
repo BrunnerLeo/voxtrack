@@ -402,6 +402,9 @@ fn supervise(
     if shared.stopped() {
         return Ok(());
     }
+    if let Some(input) = replay.as_ref() {
+        input.validate(cfg.use_camera)?;
+    }
     let mut store = session_store::Store::open(&cfg.storage)?;
     let id = if record { Some(store.start()?) } else { None };
     let mut recorder = None;
@@ -411,9 +414,6 @@ fn supervise(
         let file = audio_capture::Recorder::create(&store.prepare_recording(sid)?)?;
         store.mark_recorded(sid)?;
         recorder = Some(file);
-    }
-    if let Some(input) = replay.as_ref() {
-        input.validate(cfg.use_camera)?;
     }
     let clock = Clock::default();
     {
@@ -588,8 +588,11 @@ fn supervise(
         s.metrics.drain_ms = clock.now().saturating_sub(s.elapsed);
         s.elapsed
     };
+    // A worker failure must leave the session marked Interrupted. The last
+    // committed duration and all earlier encrypted rows remain recoverable.
+    result?;
     if let Some(id) = id {
         store.finish(id, elapsed).context("Finalize session")?;
     }
-    result
+    Ok(())
 }
