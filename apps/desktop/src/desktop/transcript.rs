@@ -117,6 +117,13 @@ impl Desktop {
         let p = self.theme;
         panel(ui, r, p);
         let recording = self.recording() && !review;
+        // Never feed retained audio back into a live microphone, even from History.
+        let allow_playback = !self.recording()
+            && !self.pending_record
+            && self
+                .run
+                .as_ref()
+                .is_none_or(|_| self.monitor.phase == Phase::Preview);
         let partial = if recording {
             self.monitor.partial.clone()
         } else {
@@ -133,14 +140,22 @@ impl Desktop {
         if let Some(player) = &doc.player {
             doc.position = player.position();
             if player.ended() {
+                if player.failed() {
+                    self.toast = Some((
+                        "Audio playback failed. Check the recording and output device.".into(),
+                        true,
+                        Instant::now(),
+                    ));
+                }
                 doc.stop_playback();
                 doc.position = 0;
             }
         }
-        let playable = doc
-            .session
-            .as_ref()
-            .is_some_and(|s| s.recorded && s.finished);
+        let playable = allow_playback
+            && doc
+                .session
+                .as_ref()
+                .is_some_and(|s| s.recorded && s.finished);
         let has_rows = !doc.rows.is_empty();
         let mut action = None;
         section_title(ui, p, r, ic::TEXT_ALIGN_LEFT, "Transcript");
@@ -614,14 +629,17 @@ impl Desktop {
             }
             Some(Action::Correct) => self.dialog = Some(Dialog::Correct(String::new())),
             Some(Action::Seek(i)) => {
-                if let Err(e) = doc.seek(i, &self.cfg.storage, true) {
+                if let Err(e) = doc.seek(i, &self.cfg.storage, playable) {
                     self.error(e);
                 }
             }
             Some(Action::Jump) => self.dialog = Some(Dialog::Jump(String::new())),
             Some(Action::Audio(play)) => {
                 doc.stop_playback();
-                if play && let Some(session) = &doc.session {
+                if play
+                    && playable
+                    && let Some(session) = &doc.session
+                {
                     let opened = session_store::Store::open(&self.cfg.storage).and_then(|store| {
                         Playback::from_time(&store.audio_path(session.id), doc.position)
                     });

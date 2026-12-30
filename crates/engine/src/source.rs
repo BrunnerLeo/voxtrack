@@ -148,6 +148,79 @@ pub(super) fn camera(
     Ok(())
 }
 
+// Owned by the DSP worker. Frames and CPAL events arrive synchronously, well
+// outside the capture callback. Flush the last utterance before a retry wait.
+struct SpeechQueue<'a> {
+    windows: std::cell::RefCell<Windowing>,
+    shared: &'a Shared,
+    tx: Sender<Window>,
+    partials: &'a ArrayQueue<Window>,
+}
+
+impl SpeechQueue<'_> {
+    fn push(&self, frame: Frame) {
+        self.windows.borrow_mut().push(
+            frame,
+            self.tx.is_empty() && !self.shared.backlog.load(Ordering::Relaxed),
+            |win| self.enqueue(win),
+        );
+    }
+
+    fn flush(&self) {
+        self.windows.borrow_mut().flush(|win| self.enqueue(win));
+    }
+
+    fn enqueue(&self, win: Window) {
+        if win.finalised {
+            self.partials.pop();
+            match self.tx.try_send(win) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => {
+                    self.shared.monitor.write().metrics.dropped_windows += 1;
+                    self.shared.warn("Transcription queue full. A speech window was lost. Select a smaller model.");
+                }
+                Err(TrySendError::Disconnected(_)) => self.shared.halt(),
+            }
+        } else {
+            self.partials.force_push(win);
+        }
+        let depth = self.tx.len();
+        self.shared.backlog.store(depth >= 2, Ordering::Relaxed);
+        let mut s = self.shared.monitor.write();
+        s.metrics.depth = depth;
+        s.metrics.peak_depth = s.metrics.peak_depth.max(depth);
+    }
+
+    fn status(&self, event: Event) {
+        if matches!(&event, Event::Retrying(_)) {
+            self.flush();
+        }
+        let mut s = self.shared.monitor.write();
+        match event {
+            Event::Online { .. } => {
+                s.mic_ok = true;
+                s.message = "Transcribing locally".into();
+            }
+            Event::Retrying(error) => {
+                if s.mic_ok || s.message != "Reconnecting microphone" {
+                    self.shared
+                        .warn(format!("Microphone unavailable. Retrying. {error}"));
+                }
+                s.mic_ok = false;
+                for face in &mut s.faces {
+                    face.probability = 0.;
+                    face.scored_at = None;
+                    face.uncertain = face.ambiguous;
+                }
+                s.level = 0.;
+                s.voice = false;
+                s.message = "Reconnecting microphone".into();
+            }
+            Event::Dropped(n) => s.metrics.dropped_audio += n,
+        }
+    }
+}
+
 pub(super) fn audio(
     cfg: &Settings,
     clock: Clock,
@@ -157,26 +230,11 @@ pub(super) fn audio(
     tx: Sender<Window>,
     partials: &ArrayQueue<Window>,
 ) -> Result<()> {
-    let mut windows = Windowing::new(cfg.quality);
-    let enqueue = |win: Window| {
-        if win.finalised {
-            partials.pop();
-            match tx.try_send(win) {
-                Ok(()) => {}
-                Err(TrySendError::Full(_)) => {
-                    shared.monitor.write().metrics.dropped_windows += 1;
-                    shared.warn("Transcription queue full. A speech window was lost. Select a smaller model.");
-                }
-                Err(TrySendError::Disconnected(_)) => shared.halt(),
-            }
-        } else {
-            partials.force_push(win);
-        }
-        let depth = tx.len();
-        shared.backlog.store(depth >= 2, Ordering::Relaxed);
-        let mut s = shared.monitor.write();
-        s.metrics.depth = depth;
-        s.metrics.peak_depth = s.metrics.peak_depth.max(depth);
+    let queue = SpeechQueue {
+        windows: Windowing::new(cfg.quality).into(),
+        shared,
+        tx,
+        partials,
     };
     let mut emit = |frame: Frame| {
         if cfg.use_camera {
@@ -198,36 +256,9 @@ pub(super) fn audio(
             s.metrics.max_audio_ms = s.metrics.max_audio_ms.max(s.metrics.audio_ms);
             s.metrics.audio_frames += 1;
         }
-        windows.push(
-            frame,
-            tx.is_empty() && !shared.backlog.load(Ordering::Relaxed),
-            enqueue,
-        );
+        queue.push(frame);
     };
-    let status = |e| {
-        let mut s = shared.monitor.write();
-        match e {
-            Event::Online { .. } => {
-                s.mic_ok = true;
-                s.message = "Transcribing locally".into();
-            }
-            Event::Retrying(error) => {
-                if s.mic_ok || s.message != "Reconnecting microphone" {
-                    shared.warn(format!("Microphone unavailable. Retrying. {error}"));
-                }
-                s.mic_ok = false;
-                for face in &mut s.faces {
-                    face.probability = 0.;
-                    face.scored_at = None;
-                    face.uncertain = face.ambiguous;
-                }
-                s.level = 0.;
-                s.voice = false;
-                s.message = "Reconnecting microphone".into();
-            }
-            Event::Dropped(n) => s.metrics.dropped_audio += n,
-        }
-    };
+    let status = |e| queue.status(e);
     if let Some(input) = source {
         let mut wav = hound::WavReader::open(input.stem.with_extension("wav"))?;
         let data = wav
@@ -254,10 +285,91 @@ pub(super) fn audio(
     } else {
         audio_capture::run(&cfg.mic, clock, &shared.stop, emit, status);
     }
-    windows.flush(enqueue);
-    drop(tx);
+    queue.flush();
+    drop(queue);
     if let Some(w) = recorder {
         w.finish().context("Finalize optional WAV")?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use audio_capture::{FRAME_MS, N};
+    use common::Quality;
+
+    #[test]
+    fn lost_device_flushes_before_retry_and_clears_live_signals() {
+        let shared = Shared::new(&Settings::default());
+        let (tx, rx) = crossbeam_channel::bounded(2);
+        let q = SpeechQueue {
+            windows: Windowing::new(Quality::Balanced).into(),
+            shared: &shared,
+            tx,
+            partials: &ArrayQueue::new(1),
+        };
+        q.status(Event::Online {
+            rate: 48000,
+            channels: 4,
+        });
+        shared.monitor.write().voice = true;
+        for i in 0..100 {
+            q.push(Frame {
+                at: i * FRAME_MS,
+                voice: 0.99,
+                rms: 0.1,
+                samples: [0.1; N],
+            });
+        }
+        assert!(!q.partials.is_empty());
+        q.status(Event::Retrying("test".into()));
+        q.status(Event::Retrying("test".into()));
+        assert!(q.partials.is_empty());
+        assert_eq!(rx.len(), 1);
+        assert_eq!(rx.recv().unwrap().end(), 1600);
+        assert!(!shared.monitor.read().voice && !shared.monitor.read().mic_ok);
+        assert_eq!(shared.problems.len(), 1);
+        q.status(Event::Online {
+            rate: 44100,
+            channels: 2,
+        });
+        assert!(shared.monitor.read().mic_ok);
+    }
+
+    #[test]
+    fn overload_preserves_earliest_finals_and_reports_loss() {
+        let shared = Shared::new(&Settings::default());
+        let (tx, rx) = crossbeam_channel::bounded(2);
+        let q = SpeechQueue {
+            windows: Windowing::new(Quality::Fast).into(),
+            shared: &shared,
+            tx,
+            partials: &ArrayQueue::new(1),
+        };
+        let queue = |start, finalised| {
+            q.enqueue(Window {
+                start,
+                finalised,
+                data: vec![0.; N],
+            })
+        };
+        queue(0, false);
+        queue(16, false);
+        assert_eq!(q.partials.len(), 1);
+        assert_eq!(q.partials.pop().unwrap().start, 16);
+        queue(32, false);
+        for at in [48, 64, 80] {
+            queue(at, true);
+        }
+        assert!(q.partials.is_empty());
+        assert!(shared.backlog.load(Ordering::Relaxed));
+        assert_eq!(rx.try_iter().map(|w| w.start).collect::<Vec<_>>(), [48, 64]);
+        assert_eq!(shared.monitor.read().metrics.peak_depth, 2);
+        assert_eq!(shared.monitor.read().metrics.dropped_windows, 1);
+        assert_eq!(shared.problems.len(), 1);
+        drop(rx);
+        queue(96, true);
+        assert!(shared.stopped());
+    }
 }

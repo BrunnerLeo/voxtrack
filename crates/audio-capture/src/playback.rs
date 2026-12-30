@@ -19,9 +19,24 @@ use std::{
 struct Shared {
     fifo: ArrayQueue<i16>,
     eof: AtomicBool,
+    drained: AtomicBool,
+    failed: AtomicBool,
     stop: AtomicBool,
     consumed: AtomicU64,
 }
+impl Shared {
+    fn new() -> Self {
+        Self {
+            fifo: ArrayQueue::new(RATE * 2),
+            eof: AtomicBool::new(false),
+            drained: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+            consumed: AtomicU64::new(0),
+        }
+    }
+}
+
 pub struct Playback {
     shared: Arc<Shared>,
     start: Ms,
@@ -49,12 +64,7 @@ impl Playback {
             .default_output_device()
             .context("No playback device")?;
         let config = device.default_output_config()?;
-        let shared = Arc::new(Shared {
-            fifo: ArrayQueue::new(RATE * 2),
-            eof: AtomicBool::new(false),
-            stop: AtomicBool::new(false),
-            consumed: AtomicU64::new(0),
-        });
+        let shared = Arc::new(Shared::new());
         let stream = match config.sample_format() {
             SampleFormat::F32 => output::<f32>(&device, config.into(), shared.clone())?,
             SampleFormat::I16 => output::<i16>(&device, config.into(), shared.clone())?,
@@ -69,6 +79,7 @@ impl Playback {
             .spawn(move || {
                 for sample in reader.samples::<i16>() {
                     let Ok(s) = sample else {
+                        sink.failed.store(true, Ordering::Release);
                         break;
                     };
                     if sink.stop.load(Ordering::Relaxed) {
@@ -94,8 +105,10 @@ impl Playback {
         self.start + self.shared.consumed.load(Ordering::Relaxed) / 16
     }
     pub fn ended(&self) -> bool {
-        self.shared.stop.load(Ordering::Relaxed)
-            || (self.shared.eof.load(Ordering::Acquire) && self.shared.fifo.is_empty())
+        self.shared.stop.load(Ordering::Relaxed) || self.shared.drained.load(Ordering::Acquire)
+    }
+    pub fn failed(&self) -> bool {
+        self.shared.failed.load(Ordering::Acquire)
     }
 }
 impl Drop for Playback {
@@ -106,40 +119,128 @@ impl Drop for Playback {
         }
     }
 }
+/// Linear PCM interpolation with an integer phase. A temporarily empty FIFO
+/// outputs silence and keeps the source playhead stationary.
+struct Mixer {
+    rate: u32,
+    phase: u32,
+    left: Option<f32>,
+    right: Option<f32>,
+}
+impl Mixer {
+    fn new(rate: u32) -> Self {
+        Self {
+            rate,
+            phase: 0,
+            left: None,
+            right: None,
+        }
+    }
+    fn render<T: SizedSample + FromSample<f32>>(
+        &mut self,
+        shared: &Shared,
+        out: &mut [T],
+        channels: usize,
+    ) {
+        let read = || shared.fifo.pop().map(|n| n as f32 / 32768.);
+        let mut count = 0;
+        out.fill(T::from_sample(0.));
+        'audio: for frame in out.chunks_exact_mut(channels) {
+            loop {
+                let Some(a) = self.left.or_else(read) else {
+                    if shared.eof.load(Ordering::Acquire) && shared.fifo.is_empty() {
+                        shared.drained.store(true, Ordering::Release);
+                    }
+                    break 'audio;
+                };
+                self.left = Some(a);
+                if self.phase >= self.rate {
+                    self.phase -= self.rate;
+                    count += 1;
+                    self.left = self.right.take();
+                    continue;
+                }
+                if self.phase > 0 && self.right.is_none() {
+                    self.right = read();
+                    if self.right.is_none() && !shared.eof.load(Ordering::Acquire) {
+                        break 'audio;
+                    }
+                }
+                let b = self.right.unwrap_or(a);
+                let v = a + (b - a) * (self.phase as f32 / self.rate as f32);
+                frame.fill(T::from_sample(v));
+                self.phase += RATE as u32;
+                break;
+            }
+        }
+        shared.consumed.fetch_add(count, Ordering::Relaxed);
+    }
+}
 fn output<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     shared: Arc<Shared>,
 ) -> Result<cpal::Stream> {
     let channels = config.channels as usize;
-    let step = RATE as f64 / f64::from(config.sample_rate);
+    ensure!(
+        channels > 0 && (8000..=384000).contains(&config.sample_rate),
+        "Unsupported playback format"
+    );
+    let mut mixer = Mixer::new(config.sample_rate);
     let errors = shared.clone();
-    let mut phase = 1.;
-    let (mut a, mut b) = (0f32, 0f32);
     Ok(device.build_output_stream(
         config,
-        move |out: &mut [T], _| {
-            let mut count = 0;
-            for frame in out.chunks_exact_mut(channels) {
-                while phase >= 1. {
-                    a = b;
-                    b = if let Some(v) = shared.fifo.pop() {
-                        count += 1;
-                        v as f32 / 32768.
-                    } else {
-                        0.
-                    };
-                    phase -= 1.;
-                }
-                let v = a + (b - a) * phase as f32;
-                for x in frame {
-                    *x = T::from_sample(v);
-                }
-                phase += step;
-            }
-            shared.consumed.fetch_add(count, Ordering::Relaxed);
+        move |out: &mut [T], _| mixer.render(&shared, out, channels),
+        move |_| {
+            errors.failed.store(true, Ordering::Release);
+            errors.stop.store(true, Ordering::Release);
         },
-        move |_| errors.stop.store(true, Ordering::Release),
         None,
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mono_to_stereo_resumes_after_starvation_without_advancing_position() {
+        let src = Shared::new();
+        let mut mixer = Mixer::new(48000);
+        let mut output = [1f32; 18];
+        mixer.render(&src, &mut output, 2);
+        assert!(output.iter().all(|v| *v == 0.));
+        assert_eq!(src.consumed.load(Ordering::Relaxed), 0);
+        src.fifo.push(0).unwrap();
+        src.fifo.push(16384).unwrap();
+        src.fifo.push(-16384).unwrap();
+        src.eof.store(true, Ordering::Release);
+        mixer.render(&src, &mut output, 2);
+        assert_eq!(output[0], 0.);
+        assert!((output[2] - 1. / 6.).abs() < 1e-5);
+        assert_eq!(output[6], 0.5);
+        assert_eq!(output[12], -0.5);
+        assert!(output.as_chunks::<2>().0.iter().all(|s| s[0] == s[1]));
+        assert!(!src.drained.load(Ordering::Acquire));
+        mixer.render(&src, &mut output, 2);
+        assert!(src.drained.load(Ordering::Acquire));
+        assert_eq!(src.consumed.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn fractional_device_rate_finishes_exactly_on_sample_boundary() {
+        let src = Shared::new();
+        let mut mixer = Mixer::new(44100);
+        for _ in 0..RATE {
+            src.fifo.push(8192).unwrap();
+        }
+        src.eof.store(true, Ordering::Release);
+        let mut out = vec![0i16; 44102];
+        for chunk in out.chunks_mut(157) {
+            mixer.render(&src, chunk, 1);
+        }
+        assert!(out[..44100].iter().all(|s| *s == 8192));
+        assert_eq!(out[44100], 0);
+        assert_eq!(src.consumed.load(Ordering::Relaxed), RATE as u64);
+        assert!(src.drained.load(Ordering::Acquire));
+    }
 }

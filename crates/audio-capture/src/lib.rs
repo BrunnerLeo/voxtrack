@@ -244,6 +244,74 @@ fn interrupted(failed: bool, idle: Duration) -> bool {
     failed || idle >= Duration::from_secs(2)
 }
 
+/// Own the clock and resampler together so that normal capture, disconnect and
+/// the final queue drain all preserve the same packet order and loss handling.
+struct CaptureDsp {
+    rate: u32,
+    anchor: Option<(Ms, u64)>,
+    expected: u64,
+    delivered: u64,
+    resampler: Resample,
+    framer: Framer,
+}
+
+impl CaptureDsp {
+    fn new(rate: u32) -> Result<Self> {
+        Ok(Self {
+            rate,
+            anchor: None,
+            expected: 0,
+            delivered: 0,
+            resampler: Resample::new(rate as usize)?,
+            framer: Framer::new(0),
+        })
+    }
+
+    fn packet(&mut self, packet: Packet, emit: &mut impl FnMut(Frame)) -> Result<()> {
+        let (at, idx) = self.anchor.unwrap_or((packet.at, packet.index));
+        let calculated = at + packet.index.saturating_sub(idx) * 1000 / u64::from(self.rate);
+        if self.anchor.is_none()
+            || self.expected != packet.index
+            || calculated.abs_diff(packet.at) > 80
+        {
+            let start = if self.anchor.is_some() {
+                self.finish(emit)?;
+                self.resampler = Resample::new(self.rate as usize)?;
+                // Handle a late callback without ever moving backwards in session time.
+                packet.at.max(self.framer.next)
+            } else {
+                packet.at
+            };
+            self.anchor = Some((start, packet.index));
+            self.framer = Framer::new(start);
+            self.delivered = 0;
+        }
+        self.expected = packet.index + packet.len as u64;
+        self.resampler.push(&packet.mono[..packet.len], |out| {
+            self.delivered += out.len() as u64;
+            self.framer.push(out, &mut *emit);
+        })
+    }
+
+    fn finish(&mut self, emit: &mut impl FnMut(Frame)) -> Result<()> {
+        let Some((_, start)) = self.anchor.take() else {
+            return Ok(());
+        };
+        // Feed only enough padding to release the real samples delayed by FFT.
+        let rate = u64::from(self.rate);
+        let target = ((self.expected - start) * RATE as u64 + rate / 2) / rate;
+        while self.delivered < target {
+            self.resampler.push(&[0.; 1024], |out| {
+                let take = out.len().min((target - self.delivered) as usize);
+                self.framer.push(&out[..take], &mut *emit);
+                self.delivered += take as u64;
+            })?;
+        }
+        self.framer.flush(emit);
+        Ok(())
+    }
+}
+
 fn until_disconnect(
     id: &str,
     clock: Clock,
@@ -279,52 +347,44 @@ fn until_disconnect(
         SampleFormat::U32 => open!(u32),
         format => bail!("Unsupported microphone format {format}"),
     };
-    let mut rs = Resample::new(rate as usize)?;
-    let mut framer = Framer::new(clock.now());
+    let mut dsp = CaptureDsp::new(rate)?;
     let mut last_packet = Instant::now();
-    let mut expected = 0;
-    let mut anchor = None;
     stream.play()?;
     status(Event::Online { rate, channels });
-    loop {
+    let disconnected = loop {
         if stop.load(Ordering::Acquire) {
-            break;
+            break false;
         }
         let dropped = ring.lost.swap(0, Ordering::Relaxed);
         if dropped > 0 {
             status(Event::Dropped(dropped));
         }
+        let idle = if ring.queue.is_empty() {
+            last_packet.elapsed()
+        } else {
+            Duration::ZERO
+        };
+        if interrupted(ring.failed.load(Ordering::Acquire), idle) {
+            break true;
+        }
         let Some(packet) = ring.queue.pop() else {
-            if interrupted(ring.failed.load(Ordering::Acquire), last_packet.elapsed()) {
-                bail!("Microphone disconnected or input stalled");
-            }
             thread::sleep(Duration::from_millis(2));
             continue;
         };
         last_packet = Instant::now();
-        // Discipline the sample clock against hardware capture time, preserving gaps after loss.
-        let (at, idx) = anchor.unwrap_or((packet.at, packet.index));
-        let calculated = at + (packet.index - idx) * 1000 / u64::from(rate);
-        if anchor.is_none() || expected != packet.index || calculated.abs_diff(packet.at) > 80 {
-            if anchor.is_some() {
-                rs = Resample::new(rate as usize)?;
-            }
-            anchor = Some((packet.at, packet.index));
-            framer = Framer::new(packet.at);
-        }
-        expected = packet.index + packet.len as u64;
-        rs.push(&packet.mono[..packet.len], |out| {
-            framer.push(out, &mut *emit)
-        })?;
-    }
+        dsp.packet(packet, emit)?;
+    };
     drop(stream);
-    // Drain queued samples after the backend has stopped producing.
-    while let Some(p) = ring.queue.pop() {
-        rs.push(&p.mono[..p.len], |out| framer.push(out, &mut *emit))?;
+    // No producer remains. Preserve queued speech even if the device was lost.
+    while let Some(packet) = ring.queue.pop() {
+        dsp.packet(packet, emit)?;
     }
-    let tail = vec![0.; rs.input[0].len() * 2];
-    rs.push(&tail, |out| framer.push(out, &mut *emit))?;
-    framer.flush(emit);
+    let lost = ring.lost.swap(0, Ordering::Relaxed);
+    if lost > 0 {
+        status(Event::Dropped(lost));
+    }
+    dsp.finish(emit)?;
+    ensure!(!disconnected, "Microphone disconnected or input stalled");
     Ok(())
 }
 
@@ -445,6 +505,51 @@ mod tests {
         assert_eq!(frames.len(), 7);
         assert_eq!(frames[6].at, 596);
         assert!(frames.iter().all(|x| x.voice < 0.5 && x.rms == 0.));
+    }
+    #[test]
+    fn drain_preserves_partial_callback_after_packet_loss() {
+        let ring = Ring::new(4);
+        let mut dsp = CaptureDsp::new(48000).unwrap();
+        let mut frames = Vec::new();
+        let mut emit = |frame| frames.push(frame);
+        let mut index = 0;
+        ring.capture(&[0.4f32; 1050], 1, 48000, 50, &mut index);
+        while let Some(packet) = ring.queue.pop() {
+            dsp.packet(packet, &mut emit).unwrap();
+        }
+        index += 4800;
+        ring.capture(&[-0.3f32; 450], 1, 48000, 172, &mut index);
+        dsp.packet(ring.queue.pop().unwrap(), &mut emit).unwrap();
+        dsp.finish(&mut emit).unwrap();
+        dsp.finish(&mut emit).unwrap();
+        assert_eq!(
+            frames.iter().map(|f| f.at).collect::<Vec<_>>(),
+            [50, 66, 172]
+        );
+        assert!(frames[1].samples[45] > 0.38);
+        assert!(frames[1].samples[94..].iter().all(|v| *v == 0.));
+        assert!(frames[2].samples[75] < -0.28);
+        assert!(frames[2].samples[150..].iter().all(|v| *v == 0.));
+    }
+    #[test]
+    fn backwards_clock_adjustment_never_overlaps_old_audio() {
+        let mut dsp = CaptureDsp::new(16000).unwrap();
+        let mut timestamps = Vec::new();
+        let mut emit = |f: Frame| timestamps.push(f.at);
+        for (index, at) in [(0, 700), (256, 600), (512, 616)] {
+            dsp.packet(
+                Packet {
+                    at,
+                    index,
+                    len: 256,
+                    mono: [0.02; PACKET],
+                },
+                &mut emit,
+            )
+            .unwrap();
+        }
+        dsp.finish(&mut emit).unwrap();
+        assert_eq!(timestamps, [700, 716, 732]);
     }
     #[test]
     fn wav_conserves_gap() {

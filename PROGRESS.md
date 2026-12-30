@@ -113,3 +113,9 @@
 - Added local, original German and English speech prompts (Windows SAPI Hedda and Zira) and scored the actual engine path through windowing and autosave. The standalone benchmark and streaming test now report only aggregate counts, timing and edit distance. Test data stays outside Git.
 - Small Q5 Vulkan auto-language decoded the two full synthetic waveforms with zero edits. Under concurrent endurance and build load, balanced streaming produced one edit in 30 German words and none in 32 English words. First finals took 4.06 and 4.52 s in this run. Both examples passed the edit-distance test, formatting and release lint checks.
 - This is a pipeline regression check. It cannot predict error rates in real rooms. Isolated benchmarks remain to run.
+
+## Capture shutdown and compatibility
+
+- Audio disconnect and normal stop use the same DSP drain. The last callback is preserved up to the sample boundary with only the final 16 ms frame padded. A retry flushes pending speech immediately. Queue tests confirm fresh partials replace old ones, final windows retain their order, and any overflow is reported.
+- The player maintains integer sample phase across callback blocks, preserves the last buffered sample and reports playback errors. Audio playback from history is blocked during microphone capture to prevent feedback. Simulated 44.1 kHz and 48 kHz playback tests passed without physical output.
+- All 53 active release tests passed with Vulkan/QA on Windows, with Clippy warnings denied. The CPU workspace passed cross-target cargo check and Clippy on Windows targeting x86_64-unknown-linux-gnu using Clang and Debian headers. Linux linking, runtime and physical device recovery are unverified.
