@@ -84,3 +84,8 @@
 - Added explicitly selected offline folder import to the model kit and a scriptable catalog example. Only the bundled graph can fill a missing file during import. Isolated verification uses up to three Rayon workers. Tested the actual app download code with Tiny, Small, YuNet and SFace plus the bundled Light-ASD file. Reverified a second offline copy of the complete Small kit.
 - Native QA now clicks the actual controls and enters text through egui. It exercised model selection and cancellation, local installation, navigation, appearance, recording via licensed replay, temporary naming without enrollment, performance, history reload, two-line correction with database roundtrip, search and export options. The 800×590 run passed. No OS-level input or physical devices are used.
 - 47 tests, release Clippy and rustfmt passed. Remaining work includes sustained and multi-person evaluation, clean build and packaging.
+
+## Reproducible Windows environment
+
+- Added PowerShell 7 bootstrap and environment setup with optional tool installers. Pinned checksums for native runtime NuGet packages, WiX and Vulkan SDK. Verified offline extraction into a separate dependency directory, shader compiler invocation, MSVC environment and cargo fetch --locked --offline on Windows 11.
+- Native dependency setup does not install ASR models or change system Vulkan drivers. A fresh-target build and packaged smoke tests remain.
