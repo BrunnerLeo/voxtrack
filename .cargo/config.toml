@@ -1,0 +1,3 @@
+# whisper-rs-sys passes CMAKE_* variables to CMake. See scripts/whisper-vulkan.cmake.
+[env]
+CMAKE_PROJECT_INCLUDE = { value = "scripts/whisper-vulkan.cmake", relative = true }
