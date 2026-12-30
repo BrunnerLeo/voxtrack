@@ -2,12 +2,18 @@
 
 These are local measurements of VoxTrack 0.1.0. They describe the test machine and the specified inputs. Room acoustics, speaker visibility, input gain, thermal limits, drivers and concurrent work can change the results.
 
+**On the Radeon 860M, start with Whisper Small Q5 in Balanced mode.** After capture began, the two short replays showed a first partial in 1.28–1.43 s and saved the first line in 3.45–3.70 s. Preparing the engine took an additional 1.65–6.56 s. On CPU alone, try Tiny. The first ten seconds of English speech on Small CPU required 24.11 s of extra work at stop.
+
+The held-out read speech results and the two-hour tests are still pending. The development sample and short replays below cannot establish meeting reliability.
+
 ## Test environment
 
 - Lenovo ThinkPad P14s Gen 6 AMD, Ryzen AI 7 PRO 350, 8 cores and 16 logical threads, 64 GB installed memory. Windows 11 Pro x64, build 26300. Rust 1.101.0 stable MSVC, locked dependencies and optimized release builds.
-- AMD Radeon 860M, driver 32.0.31044.3001. A second Quadro P400 was visible during the comparison runs. Whisper used the Radeon through Vulkan. ONNX Runtime 1.24.4 used the Radeon through DirectML or CPU. The two providers enumerate hardware independently. No NPU was used.
+- AMD Radeon 860M, driver 32.0.31044.3001. An additional Quadro P400 was visible during the comparison runs. Whisper used the Radeon through Vulkan. ONNX Runtime 1.24.4 used the Radeon through DirectML or CPU. The two providers enumerate hardware independently. No NPU was used.
 - Benchmarks ran sequentially without other VoxTrack inference jobs during the timing sweep. Ordinary background activity was present. System CPU load includes other processes. A process working set does not include every driver or GPU allocation.
 - Only a short, expressly authorized capture check used the integrated webcam and microphone. It discarded input in memory. All model tests used the [documented licensed and generated inputs](../tests/README.md#inputs-and-credits). No test recording, personal data or transcript text is included with these results.
+
+The Windows packages, standard tests, native QA and scene checks used [revision 3e1e2bc](https://github.com/BrunnerLeo/voxtrack/tree/3e1e2bcd4bd1394280b0007647f808a5d35d2dc6). The timing and short replay runs used [8ce7800](https://github.com/BrunnerLeo/voxtrack/tree/8ce7800f4a85bfaab46288b3fafc7580a5b0b4da), which adds measurement code and reuses an existing build shell. Application code and dependency versions are identical. The development speech sample used [10d2bc9](https://github.com/BrunnerLeo/voxtrack/tree/10d2bc97d223719b377a3dce1e2ec09b1d1e95cd), with the same speech decoder and windowing policy. Hardware capture, desktop QA, model timings and engine replay are separate experiments.
 
 ## What the numbers mean
 
@@ -20,34 +26,42 @@ These are local measurements of VoxTrack 0.1.0. They describe the test machine a
 
 The seven-second hardware check received 192 color frames at 1280 × 720, 30.10 FPS over the measured frame span, with a maximum reported frame age of 55 ms. The integrated four-channel 48 kHz microphone yielded 410 resampled 16 ms frames. No discontinuity appeared in the frame times. CPAL reported **one drop or xrun event**. The production microphone path was not tested continuously for two hours.
 
-The native egui QA run used the English fixture, real model inference, an isolated profile directory and a moving preview. With Small Q5 and automatic providers, the compact 800 × 590 window averaged 119.99 repaints/s (1,086 sampled frames, p95 interval 9.07 ms). The 1260 × 806 window averaged 120.00 (1,078 samples, p95 9.04 ms). The test requested continuous repaint, sampled egui frame intervals after two seconds of recording and included screenshot capture. Physical display presentation and click latency were not measured. Idle rendering slows down.
+The native egui QA runs used the English fixture, real model inference with Small Q5, a moving preview and isolated profile directories. Each window sampled egui frame intervals after two seconds of recording. Screenshots were enabled. The Vulkan runs exercised the participant workflow including consent and deletion. The CPU-safe run used a longer input to exercise a busy speech queue.
+
+| Native QA | Repaints/s | Samples | P95 interval | Saved lines |
+| --- | ---: | ---: | ---: | ---: |
+| Vulkan, 800 × 590 | 119.99 | 1,145 | 9.25 ms | 9 |
+| Vulkan, 1260 × 806 | 119.66 | 1,072 | 9.22 ms | 9 |
+| CPU-safe, standard window | 119.86 | 5,384 | 9.05 ms | 15 |
+
+The test requested continuous repaint. Physical display presentation and click latency were not measured. Idle rendering slows down.
 
 ## Speech throughput
 
-Use **Small Q5 with Vulkan** as a starting point on this Radeon. **Base** or **Tiny** leaves more headroom on CPU. Small CPU used almost a full second of compute per second of audio even before live partials. Medium and Large v3 Turbo CPU were slower than real time. An accelerated backend can have higher startup costs.
+Use **Small Q5 with Vulkan** as a starting point on this Radeon. **Base** or **Tiny** leaves more headroom on CPU. Small on CPU took slightly longer than the duration of the input even before live partials. Medium and Large v3 Turbo CPU were slower than real time. An accelerated backend can have higher startup costs.
 
 The [speech example](../crates/transcription/examples/speech_bench.rs) ran the same ten-second English and German inputs in that order. Each model and backend used a fresh process, automatic language detection and six CPU threads. Each fixture had two 1.2 s prefix decodes and three full decodes. We exclude the first pass of each length on each input. Prefix numbers are the mean of two warm measurements. Full-clip numbers are means of four warm measurements. These are isolated model calls. The prefix time excludes waiting for the audio itself.
 
 | Multilingual model | CPU prefix | Vulkan prefix | CPU full | Vulkan full | CPU factor | Vulkan factor |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Tiny Q5_1 | 143.5 ms | 79.5 ms | 1.331 s | 0.382 s | 0.133 | 0.038 |
-| Base Q5_1 | 295.0 ms | 70.5 ms | 2.785 s | 0.438 s | 0.279 | 0.044 |
-| Small Q5_1 | 1,088.5 ms | 208.5 ms | 9.624 s | 1.110 s | 0.962 | 0.111 |
-| Medium Q5_0 | 3,222.5 ms | 338.5 ms | 28.257 s | 2.686 s | 2.826 | 0.269 |
-| Large v3 Turbo Q5_0 | 5,496.5 ms | 408.5 ms | 45.967 s | 3.227 s | 4.597 | 0.323 |
+| Tiny Q5_1 | 150.5 ms | 75.0 ms | 1.434 s | 0.394 s | 0.143 | 0.039 |
+| Base Q5_1 | 311.0 ms | 113.0 ms | 2.969 s | 0.605 s | 0.297 | 0.061 |
+| Small Q5_1 | 1,132.5 ms | 242.0 ms | 10.224 s | 1.471 s | 1.022 | 0.147 |
+| Medium Q5_0 | 3,253.5 ms | 427.0 ms | 29.242 s | 3.204 s | 2.924 | 0.321 |
+| Large v3 Turbo Q5_0 | 5,528.5 ms | 540.5 ms | 48.763 s | 3.722 s | 4.876 | 0.372 |
 
-All warm full-clip calls returned the expected language. Word counts could differ by backend. For Small, the four full Vulkan calls took 965–1,276 ms and the four CPU calls took 9,487–9,689 ms. When changing models, measure partials and finals in the actual meeting environment. One clip cannot establish quality.
+40 out of 40 warm full-clip calls returned the expected language. Word counts could differ by backend. For Small, the four full Vulkan calls took 1,169–1,863 ms and the four CPU calls took 10,052–10,469 ms. When changing models, measure partials and finals in the actual meeting environment. One clip cannot establish quality.
 
 ## Vision and audiovisual inference
 
 | Task | CPU mean | DirectML mean | Input and comparison |
 | --- | ---: | ---: | --- |
-| YuNet detection | 11.69 ms | 10.90 ms | 15 warm passes on the NASA image. Both reported one face and a top score of 0.9435. |
-| SFace embedding | 15.63 ms | 6.59 ms | 20 warm passes on the same aligned subject. Cross-provider cosine rounded to 1.00000. |
-| Light-ASD German | 65.41 ms | 35.97 ms | 17 valid one-face windows, excluding the first for timing |
-| Light-ASD English | 68.04 ms | 35.92 ms | 23 valid one-face windows, excluding the first for timing |
+| YuNet detection | 15.37 ms | 14.71 ms | 15 warm passes on the NASA image. CPU / DirectML reported 1 / 1 faces and top scores of 0.9435 / 0.9435. |
+| SFace embedding | 17.39 ms | 7.09 ms | 20 warm passes on the same aligned subject. Cross-provider cosine rounded to 1.00000. |
+| Light-ASD German | 86.40 ms | 36.26 ms | 17 valid one-face windows, excluding the first for timing |
+| Light-ASD English | 80.87 ms | 36.37 ms | 23 valid one-face windows, excluding the first for timing |
 
-These times cover the example’s input preparation and model call after a warm-up. AV timing includes audio feature extraction and crop sampling. Detection and file reads are separate. Maximum absolute differences between AV providers were at most 0.000001 at the reported precision. In the CPU controls, replacing the aligned audio with silence changed scores by 0.7620 and 0.7092 on average for German and English. Replacing the aligned face sequence with constant pixels changed scores by 0.7389 and 0.7078. This demonstrates sensitivity to both inputs on these clips. No population-level recognition or speaker accuracy follows from this control.
+These times cover the example’s input preparation and model call after a warm-up. AV timing includes audio feature extraction and crop sampling. Detection and file reads are separate. The largest absolute difference between AV providers was 0.000001 at the reported precision. In the CPU controls, replacing the aligned audio with silence changed scores by 0.7620 and 0.7092 on average for German and English. Replacing the aligned face sequence with constant pixels changed scores by 0.7389 and 0.7078. This demonstrates sensitivity to both inputs on these clips. No population-level recognition or speaker accuracy follows from this control.
 
 ## Whole engine at real time
 
@@ -55,20 +69,24 @@ The ten-second inputs ran through VAD, overlapping partial and final recognition
 
 | Capture metric | German | English |
 | --- | ---: | ---: |
-| Preparation before clock | 1.614 s | 1.612 s |
-| First partial | 1.396 s | 1.356 s |
-| First saved line | 3.576 s | 3.522 s |
-| Median word lag, upper bound | 3.1 s | 2.3 s |
-| P95 word lag, upper bound | 4.7 s | 5.0 s |
-| Maximum word lag | 5.088 s | 5.032 s |
-| Camera / detection calls per second | 24.98 / 12.18 | 24.96 / 11.87 |
-| All Whisper calls / total decode time | 7 / 3.501 s | 10 / 6.586 s |
-| Words with a visible track / total words | 16 / 20 | 35 / 38 |
+| Preparation before clock | 6.560 s | 1.648 s |
+| First partial | 1.427 s | 1.284 s |
+| First saved line | 3.696 s | 3.446 s |
+| Approximate time from engine start to first partial | 7.99 s | 2.93 s |
+| Approximate time from engine start to first saved line | 10.26 s | 5.09 s |
+| Median word lag, upper bound | 3.0 s | 2.1 s |
+| P95 word lag, upper bound | 4.6 s | 3.5 s |
+| Maximum word lag | 5.022 s | 3.618 s |
+| Camera / detection calls per second | 25.01 / 12.12 | 24.99 / 11.50 |
+| All Whisper calls / total decode time | 7 / 3.426 s | 9 / 6.179 s |
+| Words with a visible track / total words | 16 / 20 | 31 / 38 |
 | Peak queue / remaining at stop | 1 / 0 | 1 / 0 |
-| Final worker drain | 0.113 s | 1.090 s |
-| Process working-set peak | 297 MiB | 298 MiB |
+| Final worker drain | 0.087 s | 0.997 s |
+| Process working-set peak | 338 MiB | 298 MiB |
 
-Both runs delivered 625 audio blocks and 250 camera frames. There were no dropped audio blocks, overwritten video jobs or dropped final windows. The session reopened with the same rows that were committed. The first-partial and first-final targets were met for both of these examples. The four-second target did not hold across every word. The assigned fraction measures coverage. Correctness requires a separate comparison with the speaker at each timestamp.
+Each replay launched a new process. Timings from engine start add the first observed Recording transition to the measured session latency. The polling interval was about 32 ms. These are estimates for this test setup. They exclude user interaction, model installation and any costs of opening physical capture devices. Session latency alone leaves out startup, which was substantial for the first German run.
+
+Both runs delivered 625 audio blocks and 250 camera frames. There were no dropped audio blocks or lost final windows. The session reopened with the same rows that were committed. Both examples met the first-partial and first-final targets. The maximum word lag includes waiting for the rest of the window. The assigned fraction measures coverage. Correctness requires a separate comparison with the speaker at each timestamp.
 
 ### Switching modes and providers
 
@@ -76,17 +94,31 @@ These separate runs use the same ten-second inputs, initial warm-up and automati
 
 | Speech · vision | Mode | First partial | First saved | P95 word lag | Drain |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Small Vulkan · DirectML | Low latency | 1.23 / 1.17 | 2.90 / 2.86 | 3.50 / 4.80 | 0.11 / 0.68 |
-| Small Vulkan · DirectML | Balanced | 1.40 / 1.40 | 3.50 / 3.54 | 4.70 / 4.86 | 0.08 / 0.70 |
-| Small Vulkan · DirectML | Higher accuracy | 1.87 / 1.80 | 8.89 / 6.08 | 8.60 / 5.50 | 0.10 / 1.37 |
-| Small Vulkan · CPU | Balanced | 1.51 / 1.36 | 3.61 / 3.53 | 4.80 / 4.90 | 0.01 / 0.75 |
-| Tiny CPU · CPU | Balanced | 1.36 / 1.30 | 3.64 / 3.61 | 4.30 / 5.00 | 0.01 / 1.37 |
-| Base CPU · CPU | Balanced | 1.50 / 1.43 | 4.40 / 4.43 | 5.50 / 6.20 | 0.02 / 4.02 |
-| Small CPU · CPU | Balanced | 2.24 / 2.15 | 8.61 / 7.79 | 14.40 / 23.44 | 7.34 / 23.42 |
+| Small Vulkan · DirectML | Low latency | 1.17 / 1.05 | 2.85 / 2.79 | 3.50 / 3.90 | 0.08 / 2.12 |
+| Small Vulkan · DirectML | Balanced | 1.43 / 1.28 | 3.70 / 3.45 | 4.60 / 3.50 | 0.09 / 1.00 |
+| Small Vulkan · DirectML | Higher accuracy | 2.02 / 1.84 | 9.68 / 6.19 | 9.40 / 5.68 | 0.12 / 1.74 |
+| Small Vulkan · CPU | Balanced | 1.51 / 1.44 | 3.70 / 3.66 | 5.00 / 3.90 | 0.01 / 1.63 |
+| Tiny CPU · CPU | Balanced | 1.37 / 1.30 | 3.65 / 3.65 | 4.30 / 3.40 | 0.00 / 1.67 |
+| Base CPU · CPU | Balanced | 1.55 / 1.46 | 4.50 / 4.49 | 5.10 / 6.10 | 0.00 / 6.01 |
+| Small CPU · CPU | Balanced | 2.29 / 2.32 | 8.53 / 9.19 | 16.20 / 24.13 | 9.19 / 24.11 |
 
-On CPU alone, start with **Tiny** for live use. Base was near the target on first lines but noticeably behind on later speech. The Small CPU English run used 31.46 seconds of Whisper compute for ten seconds of input. Such a rate can fill the queue during long speech. Do not rely on that configuration for continuous live transcription. Whole-system CPU usage averaged 59–65% on the three accelerated configurations and 79–90% on the CPU-only configurations. These percentages include other software on the machine. System load and thermal conditions varied. Each short replay ran once per setting.
+On CPU alone, start with **Tiny** for live use. The Small CPU English run used 32.89 seconds of Whisper compute for ten seconds of input. Such a rate can fill the queue during long speech. Do not rely on that configuration for continuous live transcription. Mean whole-system CPU use ranged from 33% to 81% for Small Vulkan with DirectML and from 88% to 93% for CPU-only runs. The percentages include other software on the machine. System load and thermal conditions varied. Each short replay ran once per setting.
 
-The additional audio-only SAPI prompts had 30 German and 32 English reference words. All three modes returned zero normalized edits with Small Vulkan. First lines took 2.90 / 2.85 s in Low latency, 3.40 / 3.44 s in Balanced and 5.04 / 3.88 s in Higher accuracy. Synthetic speech is useful for detecting regressions but does not estimate human speech accuracy.
+None of the 14 runs reported an audio event, lost final speech window or replaced visual job. The lowest mean detection rate across these runs was 9.66 Hz. Drain is reported to hundredths of a second, so very short waits may round to zero.
+
+### Longer speech and pauses
+
+A separate one-minute German replay compared the first-line deadline being applied once per session with restarting it after every detected pause. On a repeat with no concurrent build, the p95 lag upper bound changed from 7.0 to 4.6 s. The median changed from 3.5 to 3.0 s. Both runs saved 120 words. The revised setting made 42 Whisper calls instead of 37. The system was under a different load on each run and the repeated audio limits how far these timings generalize. The revised policy is used in the tables above.
+
+### Synthetic regression check
+
+The additional audio-only SAPI prompts had 30 German and 32 English reference words. Synthetic voices are useful for detecting regressions. Use the human-speech results below when comparing accuracy. Each cell gives German / English.
+
+| Small Vulkan | First partial (s) | First saved (s) | Word edits |
+| --- | ---: | ---: | ---: |
+| Low latency | 1.43 / 1.40 | 2.79 / 2.73 | 0 / 1 |
+| Balanced | 1.34 / 2.09 | 3.35 / 3.61 | 0 / 0 |
+| Higher accuracy | 2.44 / 2.31 | 5.79 / 4.28 | 0 / 1 |
 
 ## Word accuracy
 
@@ -94,31 +126,44 @@ The [corpus scorer](corpus.rs) uses FLEURS German and US English read speech. Th
 
 The development comparison used the same 32 systematically spaced rows of each language, 634 German words and 753 US English words. Development samples guided changes to the overlap and energy gate. Earlier balanced code had 186 German and 177 English edits. Keeping more overlap and allowing the next window to finish cut-off words reduced the totals to 71 and 147. Lowering the energy gate for a positive voice decision reduced them to 65 and 90. One quiet English recording accounted for 39 deletions before the gate change and one afterwards.
 
-The original Low latency mode shortened the final encoder context. It had 383 German and 300 English edits on this development sample. The revised path preserves full context for final lines and uses a shorter update interval. That brought the totals down to 98 and 96 on the same recordings.
+The original Low latency mode shortened the final encoder context. It had 383 German and 300 English edits on this development sample. The revised path preserves full context for final lines and uses a shorter update interval. That brought the totals down to 98 and 96 on the same recordings. The final change restarts the shorter first deadline after each pause in all modes. The table shows the effects of the combined changes.
 
 | Small Q5 Vulkan, development sample | German edits / WER | US English edits / WER |
 | --- | ---: | ---: |
-| Low latency | 98 / 15.46% | 96 / 12.75% |
-| Balanced | 65 / 10.25% | 90 / 11.95% |
+| Low latency | 102 / 16.09% | 106 / 14.08% |
+| Balanced | 66 / 10.41% | 90 / 11.95% |
 | Higher accuracy | 58 / 9.15% | 94 / 12.48% |
 
-A longer window and beam search did not improve every language on this development set. The mode names describe decoder settings. Automatic language choice can also vary between short windows.
+The mode names describe decoder settings. Automatic language choice can vary between short windows. Higher accuracy uses a longer window and beam search, which can still produce more errors on individual inputs.
 
 ## Speaker checks
 
 The [integration tests](../tests/scenes.rs) use known timings, two sources and a static third subject. In the first split-screen tests, English and German alternate at 5 s. A frozen tile represents the inactive person. The score excludes the first 1.35 s and the handover interval from 4.9 to 6.2 s. The timeline is checked using the midpoint of each decoded word and the visual track’s tile. The longer version uses all ten seconds of English speech, a second of silence and ten seconds of German. It omits the first 1.35 s and the transition from 9.9 to 12.2 s. A separate scene mixes the two voices. Multiple simultaneous highlights are allowed. A shared microphone does not yield separated source audio.
 
-| Stable interval comparison | English side | German side | Wrong side |
-| --- | ---: | ---: | ---: |
-| Five-second turns | 16 | 1 | 0 |
-| Five-second turns with a third subject | 16 | 1 | 0 |
-| Ten-second turns | 30 | 14 | 0 |
+| Stable interval comparison | English side | German side | Wrong side | Unassigned or unobserved |
+| --- | ---: | ---: | ---: | ---: |
+| Five-second turns | 16 | 1 | 0 | 0 |
+| Five-second turns with a third subject | 16 | 1 | 0 | 0 |
+| Ten-second turns | 29 | 14 | 0 | 8 |
 
-Counts represent recognized words with an observable track in the scored intervals. Five additional scored words in the longer scene were withheld or lacked an observed track. Short handovers offer little evidence for the second voice. The same source clips appear repeatedly. The tests allow unknown labels and do not establish an error rate for a natural meeting.
+Counts represent recognized words. The score uses each persisted speaker’s visual track. A missing label or a track absent from the observations contributes to the last column. The mixed-voice scene had 32 simultaneous highlights across 229 stable monitor samples. Polls are correlated. Short handovers offer little evidence for the second voice.
 
-Neither silent mouth movement nor generated white noise produced final text or speaker highlights. The dark scene left all four lines unknown. With a usable empty view, four out of five lines were off-camera. After the English signal was divided by 64, the engine saved 35 words and attached a visual track to 17. These counts can vary with thread scheduling and input alignment.
+Neither silent mouth movement nor generated white noise produced final text or speaker highlights. The dark scene left all 5 lines unknown. With a usable empty view, 5 out of 5 lines were off-camera. After the English signal was divided by 64, the engine saved 35 words and attached a visual track to 14.
 
-Four-sample enrollment, another four samples, rename, a new preview, disabling, re-enabling, mistaken identity rejection and deletion ran in a temporary local store. Reusing the same source supports deterministic software tests. It cannot establish false acceptance or rejection rates in a population. Live monitor polls are correlated. All names, crops and recordings used for validation remain outside source control.
+The gallery workflow tested four-sample enrollment, another four samples, rename, a new preview, disabling, re-enabling, rejection of a different subject and deletion in a temporary local store. The saved name appeared on 4 of 9 transcript segments in the enrolled test. Reusing the same source cannot establish false acceptance or rejection rates in a population. Test identities, face crops and recordings are excluded from the repository.
+
+### Two moving faces, one audible voice
+
+The [extra controls](../tests/README.md#extra-competing-mouth-controls) replay the **same moving faces twice**, first with only the left audio and then only the right. Timing exclusions are the same as for the long handover. The two English excerpts in the third row show the same person at different moments. These controls stress the model with artificial dubbing. The final column counts a silent face shown as active, including when both faces were highlighted.
+
+| Moving tiles, left / right source start | Assigned left | Assigned right | Wrong side | Unassigned or unobserved | Incorrect live highlights / polls |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| English 9 s / German 9 s | 5 | 2 | 0 | 44 | 74 / 538 |
+| English 20 s / German 4 s | 0 | 0 | 0 | 47 | 92 / 537 |
+| English 36 s / English 75 s | 2 | 4 | 0 | 49 | 60 / 537 |
+| English 125 s / German 9 s | 12 | 3 | 0 | 25 | 58 / 538 |
+
+These are development controls. A trial rule that used timing to pick one of two active faces increased coverage on the first input but made false assignments on the others. The release uses that cue only to warn about uncertainty in the preview. It also requires a clearer lead for saved words. The original goal of five labels per side was unreliable on the dubbed cases. The test allows abstention and rejects wrong-side assignments. The ordinary long-turn test retains the five-word minimum per side. Counts can vary with scheduling, camera visibility and speech recognition. **Review speaker labels**, especially when two mouths are moving at once.
 
 ## Reproduce the measurements
 
@@ -137,7 +182,10 @@ cargo run --frozen --release -p inference --example models -- verify $env:VOXTRA
 .\benchmarks\run.ps1 -Suite Prompts
 .\benchmarks\run.ps1 -Suite Corpus -Split dev -Limit 32
 .\benchmarks\run.ps1 -Suite Corpus -Split test -Limit 0
-.\benchmarks\run.ps1 -Suite Endurance -Repeats 720
+$report = Join-Path $root 'run-01'
+.\benchmarks\run.ps1 -Suite Endurance -Vision gpu -Repeats 720 -Output "$report\solo"
+.\tests\fixtures.ps1 -Folder $env:VOXTRACK_FIXTURES -FFmpeg ffmpeg.exe -Meeting
+.\benchmarks\run.ps1 -Suite Meeting -Vision gpu -Mode fast -Repeats 120 -Output "$report\pair"
 ```
 
 The [runner](run.ps1) builds the examples with the locked Rust dependencies, saves standard output and diagnostics separately and checks counts, providers and exit status. `-SkipBuild` reuses existing example executables. Use it only with a matching build. An interrupted run has no `finished` field in `run.json`. A partial checkpoint log is insufficient for endurance acceptance. `-Suite Vision` runs just the provider comparisons. `-Suite Replay` runs German then English. `-Mode` selects an ASR setting for replay and corpus runs. `-Split` applies to corpus scoring. See [the test guide](../tests/README.md#speech-accuracy-controls) for the calculation and corpus preparation. Hardware capture and UI automation are separate opt-in tests.
