@@ -2,9 +2,9 @@
 
 These are local measurements of VoxTrack 0.1.0. They describe the test machine and the specified inputs. Room acoustics, speaker visibility, input gain, thermal limits, drivers and concurrent work can change the results.
 
-**On the Radeon 860M, start with Whisper Small Q5 in Balanced mode.** After capture began, the two short replays showed a first partial in 1.28–1.43 s and saved the first line in 3.45–3.70 s. Preparing the engine took an additional 1.65–6.56 s. On CPU alone, try Tiny. The first ten seconds of English speech on Small CPU required 24.11 s of extra work at stop.
+**On the Radeon 860M, start with Whisper Small Q5 in Balanced mode.** After capture began, the short German and English replays showed a first partial in 1.28–1.43 s and saved the first line in 3.45–3.70 s. Preparing the engine took an additional 1.65–6.56 s. On CPU alone, try Tiny. The first ten seconds of English speech on Small CPU required 24.11 s of extra work at stop.
 
-The held-out read speech results and the two-hour tests are still pending. The development sample and short replays below cannot establish meeting reliability.
+The two-hour German replay saved 14,400 words and ended with no audio events or lost speech windows. Face detection averaged **9.83 Hz**, below the 10 Hz target. The p95 word lag reached **5.7 s**. The first saved line took 3.80 s. Held-out speech scoring and a longer two-person test are still in progress.
 
 ## Test environment
 
@@ -13,7 +13,7 @@ The held-out read speech results and the two-hour tests are still pending. The d
 - Benchmarks ran sequentially without other VoxTrack inference jobs during the timing sweep. Ordinary background activity was present. System CPU load includes other processes. A process working set does not include every driver or GPU allocation.
 - Only a short, expressly authorized capture check used the integrated webcam and microphone. It discarded input in memory. All model tests used the [documented licensed and generated inputs](../tests/README.md#inputs-and-credits). No test recording, personal data or transcript text is included with these results.
 
-The Windows packages, standard tests, native QA and scene checks used [revision 3e1e2bc](https://github.com/BrunnerLeo/voxtrack/tree/3e1e2bcd4bd1394280b0007647f808a5d35d2dc6). The timing and short replay runs used [8ce7800](https://github.com/BrunnerLeo/voxtrack/tree/8ce7800f4a85bfaab46288b3fafc7580a5b0b4da), which adds measurement code and reuses an existing build shell. Application code and dependency versions are identical. The development speech sample used [10d2bc9](https://github.com/BrunnerLeo/voxtrack/tree/10d2bc97d223719b377a3dce1e2ec09b1d1e95cd), with the same speech decoder and windowing policy. Hardware capture, desktop QA, model timings and engine replay are separate experiments.
+The Windows packages, standard tests, native QA and scene checks used [revision 3e1e2bc](https://github.com/BrunnerLeo/voxtrack/tree/3e1e2bcd4bd1394280b0007647f808a5d35d2dc6). The timing and one-person replay runs used [8ce7800](https://github.com/BrunnerLeo/voxtrack/tree/8ce7800f4a85bfaab46288b3fafc7580a5b0b4da), which adds measurement code and reuses an existing build shell. Application code and dependency versions are identical. The development speech sample used [10d2bc9](https://github.com/BrunnerLeo/voxtrack/tree/10d2bc97d223719b377a3dce1e2ec09b1d1e95cd), with the same speech decoder and windowing policy. Hardware capture, desktop QA, model timings and engine replay are separate experiments. The [one-person replay checkpoints](endurance-minutes.csv) contain aggregate counters and timings.
 
 ## What the numbers mean
 
@@ -35,6 +35,8 @@ The native egui QA runs used the English fixture, real model inference with Smal
 | CPU-safe, standard window | 119.86 | 5,384 | 9.05 ms | 15 |
 
 The test requested continuous repaint. Physical display presentation and click latency were not measured. Idle rendering slows down.
+
+The packaged ZIP and MSI were extracted and checked separately. Both matched all eleven release files and passed normal and CPU-safe self-checks. The portable ZIP replay saved eight segments with 38 English words using Vulkan and DirectML. The MSI administrative image saved five segments with 20 German words on CPU. The normal launcher also started a CPU build when its Vulkan companion was absent. Administrative extraction does not exercise interactive installation, upgrade or uninstall.
 
 ## Speech throughput
 
@@ -164,6 +166,37 @@ The [extra controls](../tests/README.md#extra-competing-mouth-controls) replay t
 | English 125 s / German 9 s | 12 | 3 | 0 | 25 | 58 / 538 |
 
 These are development controls. A trial rule that used timing to pick one of two active faces increased coverage on the first input but made false assignments on the others. The release uses that cue only to warn about uncertainty in the preview. It also requires a clearer lead for saved words. The original goal of five labels per side was unreliable on the dubbed cases. The test allows abstention and rejects wrong-side assignments. The ordinary long-turn test retains the five-word minimum per side. Counts can vary with scheduling, camera visibility and speech recognition. **Review speaker labels**, especially when two mouths are moving at once.
+
+### Restart and a later appearance
+
+In the [restart test](https://github.com/BrunnerLeo/voxtrack/blob/5f4920c790b7f5f2626f5493a80e3e8d1f4b0726/tests/scenes.rs), one process enrolled four samples from the early English extract. A second process opened a copy of the closed, protected test database. It saw the enrolled person in a different excerpt of the same video, alongside the other participant. After the first 1.35 s, the saved profile appeared in 612 of 612 visible observations of the returning person, and 0 of 527 observations of the other participant. In the scored turns, 21 of 24 words from the returning person and 0 of 16 from the other person received that profile. After clearing the profiles, a new preview found no match. The lighting and camera were similar across the two excerpts. Polls from the same track are correlated.
+
+## Two-hour real-time replay
+
+The [replay example](../crates/engine/examples/replay.rs) ran a ten-second German interview excerpt 720 times in a single recording session. It used the real-time clock, Whisper Small Q5 in Balanced mode with automatic language selection, Radeon Vulkan speech, DirectML detection and active speaker inference, encrypted local autosave and the normal worker shutdown. No live hardware, UI, WAV retention or enrolled profiles were involved. The previous interrupted attempt ended after 66 complete minutes and is excluded.
+
+| Metric | Result |
+| --- | ---: |
+| Real-time capture / total wall time | 7200.010 s / 7202.764 s |
+| First partial / first saved line | 1.536 s / 3.796 s |
+| Median / p95 word lag, upper bounds | 3.6 s / 5.7 s |
+| Maximum word lag / drain at stop | 8.321 s / 0.695 s |
+| Audio blocks / video frames | 450,000 / 180,000 |
+| Mean camera delivery / tracking | 25.00 / 9.83 Hz |
+| AV windows / skipped video frames or jobs | 19,707 / 44 |
+| Audio events / lost finals | 0 / 0 |
+| Mean sampled queue / peak / final | 0.302 / 2 / 0 |
+| Whisper calls / merged jobs | 4,100 / 0 |
+| Total decode time / session duration | 3994.3 s / 0.555× |
+| Committed segments / words / words with a track | 4,274 / 14,400 / 12,050 |
+| Mean system CPU / estimated process use | 93.15% / 0.31 logical cores |
+| Process working set at 1 min / last sample / peak | 297 / 305 / 308 MiB |
+
+The 9.83 Hz mean detection rate missed the 10 Hz target. At the one-minute checkpoints, which recur at roughly the same point in the clip, the reported rate ranged from 7.75 to 11.67 Hz. The engine can temporarily lower its 12 Hz request to 8 Hz to protect transcription. Machine-wide processor load was high. The process CPU estimate divides cumulative process time at the last sample by the session duration. Other programs, the OS and drivers also contribute to the machine-wide percentage.
+
+The final SQLite records matched the in-memory segments after reopening. The session was complete and the capture report contained no audio events, microphone outages, dropped finals or failed WAV writes. All word intervals had positive lengths and segments were ordered without overlap. Every scheduled audio block and video frame was delivered. Replacement of optional visual work is counted separately.
+
+The harness sampled memory and queue depth about once a second. It reported 125 checkpoints from the first minute onward. At those checkpoints the working set ranged from 297 to 305 MiB. The fitted slope from ten minutes onward was 2.89 MiB/h. This includes the growing in-memory transcript. The measurement does not isolate a memory leak or include all graphics allocations. The repeated clip cannot establish reliability under device loss, sleep, real room acoustics or sustained multi-person inference.
 
 ## Reproduce the measurements
 
