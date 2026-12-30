@@ -1,4 +1,6 @@
 //! Run against explicitly selected, licensed 16 kHz mono PCM fixtures.
+#[path = "../../../benchmarks/wer.rs"]
+mod wer;
 use anyhow::{Context, Result, ensure};
 use common::{Backend, Language, Quality, RATE};
 use std::{path::PathBuf, time::Instant};
@@ -30,6 +32,18 @@ fn main() -> Result<()> {
     let load = begin.elapsed().as_millis();
     for path in args {
         let path = PathBuf::from(path);
+        let reference = if let Some(root) = std::env::var_os("VOXTRACK_REFERENCE_DIR") {
+            let txt = PathBuf::from(root)
+                .join(path.file_name().context("Input filename")?)
+                .with_extension("txt");
+            if txt.try_exists()? {
+                Some(std::fs::read_to_string(txt)?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let mut reader = hound::WavReader::open(&path)?;
         ensure!(
             reader.spec().channels == 1 && reader.spec().sample_rate == RATE as u32,
@@ -49,7 +63,7 @@ fn main() -> Result<()> {
             let out = rec.decode(d, 0, Language::Auto, Quality::Balanced, partial)?;
             let took = t.elapsed();
             ensure!(rec.backend() == backend, "Backend changed during benchmark");
-            let row = serde_json::json!({"model":model.file_name().unwrap().to_string_lossy(),"fixture":path.file_name().unwrap().to_string_lossy(),"load_ms":load,"backend":rec.label(),"pass":pass,"partial":partial,"audio_ms":d.len()/16,"wall_ms":took.as_millis(),"rtf":took.as_secs_f64()*RATE as f64/d.len() as f64,"language":out.language,"text":text(&out.words),"words":out.words.len(),"last_end_ms":out.words.last().map(|w|w.end)});
+            let row = serde_json::json!({"model":model.file_name().unwrap().to_string_lossy(),"fixture":path.file_name().unwrap().to_string_lossy(),"load_ms":load,"backend":rec.label(),"pass":pass,"partial":partial,"audio_ms":d.len()/16,"wall_ms":took.as_millis(),"rtf":took.as_secs_f64()*RATE as f64/d.len() as f64,"language":out.language,"wer":reference.as_deref().filter(|_|!partial).map(|reference|wer::score(reference,&text(&out.words))),"words":out.words.len(),"last_end_ms":out.words.last().map(|w|w.end)});
             println!("{row}");
         }
     }

@@ -39,3 +39,7 @@ image.workspace = true
 [[test]]
 name = "scenes"
 path = "../../tests/scenes.rs"
+
+[[example]]
+name = "streaming"
+path = "../../benchmarks/streaming.rs"
