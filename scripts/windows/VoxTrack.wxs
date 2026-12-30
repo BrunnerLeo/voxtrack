@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="VoxTrack" Language="1033" Version="$(var.Version)"
+           Manufacturer="VoxTrack" UpgradeCode="AF702F1C-D091-4173-AA8E-EA42D3981F76">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited" Platform="x64" />
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of VoxTrack is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="mszip" />
+    <Condition Message="This build requires 64-bit Windows.">Installed OR VersionNT64</Condition>
+    <Icon Id="VoxIcon.exe" SourceFile="$(var.Stage)\VoxTrack.exe" />
+    <Property Id="ARPPRODUCTICON" Value="VoxIcon.exe" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/BrunnerLeo/voxtrack" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="UserPrograms" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="VoxTrack">
+            <Component Id="Desktop" Guid="BB98448C-0CB3-465D-9BBB-46019C3F3B7E" Win64="yes">
+              <File Id="AppMain" Source="$(var.Stage)\VoxTrack.exe" />
+              <File Id="AppVulkan" Source="$(var.Stage)\VoxTrack-Vulkan.exe" />
+              <File Id="Guide" Source="$(var.Stage)\Getting-started.txt" />
+              <File Id="Licenses" Source="$(var.Stage)\THIRD-PARTY-NOTICES.txt" />
+              <RegistryValue Root="HKCU" Key="Software\VoxTrack\Installer" Name="App" Value="$(var.Version)" Type="string" KeyPath="yes" />
+              <RemoveFolder Id="RemoveApp" Directory="INSTALLDIR" On="uninstall" />
+              <RemoveFolder Id="RemoveEmptyPrograms" Directory="UserPrograms" On="uninstall" />
+            </Component>
+            <Component Id="Inference" Guid="51547CD5-B73A-4BF1-A139-CFA308AC8503" Win64="yes">
+              <File Id="Ort" Source="$(var.Stage)\onnxruntime.dll" />
+              <File Id="OrtShared" Source="$(var.Stage)\onnxruntime_providers_shared.dll" />
+              <File Id="DirectML" Source="$(var.Stage)\DirectML.dll" />
+              <RegistryValue Root="HKCU" Key="Software\VoxTrack\Installer" Name="Inference" Value="$(var.Version)" Type="string" KeyPath="yes" />
+            </Component>
+            <Component Id="CppRuntime" Guid="8D02DCD2-382D-4C19-A301-75D43411F6DF" Win64="yes">
+              <File Id="VCRuntime" Source="$(var.Stage)\vcruntime140.dll" />
+              <File Id="VCRuntime1" Source="$(var.Stage)\vcruntime140_1.dll" />
+              <File Id="Msvc" Source="$(var.Stage)\msvcp140.dll" />
+              <File Id="Msvc1" Source="$(var.Stage)\msvcp140_1.dll" />
+              <RegistryValue Root="HKCU" Key="Software\VoxTrack\Installer" Name="Cpp" Value="$(var.Version)" Type="string" KeyPath="yes" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="Menu" Name="VoxTrack">
+          <Component Id="MenuLinks" Guid="9B9622FF-A1B6-465E-BD95-EA533E79D884" Win64="yes">
+            <Shortcut Id="Main" Name="VoxTrack" Target="[INSTALLDIR]VoxTrack.exe" WorkingDirectory="INSTALLDIR" Icon="VoxIcon.exe" />
+            <Shortcut Id="Safe" Name="VoxTrack (CPU safe mode)" Target="[INSTALLDIR]VoxTrack.exe" Arguments="--cpu-safe" WorkingDirectory="INSTALLDIR" Icon="VoxIcon.exe" />
+            <RemoveFolder Id="RemoveMenu" Directory="Menu" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\VoxTrack\Installer" Name="Menu" Value="$(var.Version)" Type="string" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Complete" Title="VoxTrack" Level="1" Absent="disallow">
+      <ComponentRef Id="Desktop" />
+      <ComponentRef Id="Inference" />
+      <ComponentRef Id="CppRuntime" />
+      <ComponentRef Id="MenuLinks" />
+    </Feature>
+    <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.Terms)" />
+  </Product>
+</Wix>

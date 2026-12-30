@@ -1,0 +1,29 @@
+VoxTrack | Local audio-visual transcription
+
+Open VoxTrack.exe with all the adjacent DLLs in place. The normal launcher uses
+Vulkan when available. Run VoxTrack.exe --cpu-safe to force CPU inference for
+both speech and vision without changing your saved settings.
+
+1. Open Models. Choose a speech model, then Set up selected kit. Whisper Small
+   is the initial multilingual choice. Review the four files and download, or
+   use Import folder with the matching files. The Light-ASD file is embedded.
+   After verification no connection is required.
+2. Select your microphone and camera. Start preview only opens the camera.
+   For audio-only use, choose No camera. Choose German or English for a known
+   language, or use Auto-detect.
+3. Obtain permission from everyone before recording or enrolling. Click a face
+   to label its visible track, or confirm consent to enroll four samples.
+   Enable recognition of saved profiles under Participants if desired.
+4. Start recording saves a protected transcript. Stop recording finishes pending
+   speech. Keeping a separate, unencrypted microphone WAV is off by default.
+   Search History, click rows to select them, select Set speaker, or double-click
+   a line to edit its text. Review speaker labels before relying on them.
+5. Export saves readable files outside the protected database. Select the local
+   storage folder in Settings. Keep it outside cloud sync. Delete transcripts,
+   local WAV files, models and enrolled profiles in the app before uninstalling
+   if you wish to remove user data. Uninstall preserves your data.
+
+Setup and limitations
+https://github.com/BrunnerLeo/voxtrack/blob/main/docs/setup.md
+https://github.com/BrunnerLeo/voxtrack/blob/main/docs/privacy.md
+https://github.com/BrunnerLeo/voxtrack/blob/main/docs/troubleshooting.md

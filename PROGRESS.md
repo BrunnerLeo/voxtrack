@@ -95,3 +95,9 @@
 - The Windows CPU executable can dispatch to a SHA-256-pinned adjacent Vulkan build when the system has the Vulkan loader. Missing companions and loader errors retain the CPU path. The --cpu-safe flag also overrides DirectML without changing saved preferences.
 - Built and linted both variants. A staging-directory self-check with no runtime environment override discovered the Radeon 860M and computed 25 Light-ASD scores on DirectML. The CPU-safe check computed the same output shape on CPU. The self-check never opens a capture device or user database.
 - Generated third-party notices for 209 resolved Rust dependencies and the native components, fonts and optional models. Installer extraction and clean-target validation are pending.
+
+## Installer packaging and first clean build
+
+- A fresh clone of 5de61cb built offline in an empty target directory. The Vulkan release build took 8 min 6 s under load. CPU and Vulkan suites each passed all 47 tests.
+- Packaged a staged CPU/Vulkan pair with the local C++ runtime, DirectML, ORT, help and notices. Verified all eleven installed files by SHA-256 after MSI administrative extraction and ZIP extraction. Normal, CPU-safe and absent-companion checks passed. The MSI is per-user. It preserves user data on uninstall. Full install and uninstall have not been performed on the user's account.
+- The new multiple-session evaluation uncovered a one-environment limit in ORT. The staging pair predates the fix and is not the final distribution. Rebuild and revalidate the deliverables after the regression tests.
