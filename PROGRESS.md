@@ -182,3 +182,8 @@
 - Low latency now uses 2.32 s and 4.912 s ceilings with 2.32 s overlap. All final decodes keep full encoder context. The same 32-row Small Vulkan development sample went from 383 to 98 German edits (15.5%) and from 300 to 96 English edits (12.7%). No word had a nonpositive duration.
 - When final jobs pile up, the worker can merge up to 24 seconds of contiguous audio with identical overlaps. It preserves pauses, ordering and release markers. Optional work throttles expire, allowing visual updates and partials to resume. Beam search can fall back to greedy decoding.
 - Release Clippy, 71 active Rust tests and four additional example tests passed. New controls cover exact reconstruction, gaps, nonmatching samples, deadlines, release order and temporary load shedding. Longer runs remain necessary for real throughput measurements.
+
+## Longer speaker handover
+
+- Added 21 seconds of real-time split screen replay, with ten seconds per source, one second of silence, and the inactive tile frozen. The test ignores initial warmup and the handover itself. It requires five or more matched words per side and zero wrong-side labels in stable intervals.
+- The release test passed in 23.13 s. It matched 30 English and 14 German words to their tiles, withheld or lacked evidence on five and assigned none to the wrong side. No wrong-side activity polls were observed. These observations come from two licensed source clips.

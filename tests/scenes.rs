@@ -214,6 +214,7 @@ fn consent_persistence_reopen_append_disable_reject_and_forget() -> Result<()> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scene {
     Alternating,
+    FullTurns,
     Overlap,
     Three,
     Dark,
@@ -263,7 +264,9 @@ fn assemble(lab: &Lab, scene: Scene) -> Result<PathBuf> {
             sample_format: hound::SampleFormat::Int,
         },
     )?;
-    let n = if matches!(scene, Scene::Silent | Scene::Noise | Scene::QuietNoise) {
+    let n = if scene == Scene::FullTurns {
+        525
+    } else if matches!(scene, Scene::Silent | Scene::Noise | Scene::QuietNoise) {
         100
     } else {
         250
@@ -271,6 +274,8 @@ fn assemble(lab: &Lab, scene: Scene) -> Result<PathBuf> {
     let mut rng = 3181u32;
     for i in 0..n * 640 {
         let sample = match scene {
+            Scene::FullTurns if i >= 176000 => de[i - 176000],
+            Scene::FullTurns if i >= 160000 => 0,
             Scene::Alternating | Scene::Three if i >= 80000 => de[i],
             Scene::Overlap => ((i32::from(en[i]) + i32::from(de[i])) / 2) as i16,
             Scene::Silent => 0,
@@ -294,9 +299,20 @@ fn assemble(lab: &Lab, scene: Scene) -> Result<PathBuf> {
     let third = image::open(dir.join("astronaut.png"))?.into_rgb8();
     let mut still = Vec::new();
     for t in 0..n {
-        a.read_exact(&mut left)?;
-        b.read_exact(&mut right)?;
-        if t == 0 && matches!(scene, Scene::Alternating | Scene::Three | Scene::Overlap) {
+        // In the long handover, preserve the complete ten seconds on each
+        // side and freeze the inactive tile. Leave one second between turns.
+        if scene != Scene::FullTurns || t < 250 {
+            a.read_exact(&mut left)?;
+        }
+        if scene != Scene::FullTurns || t == 0 || t > 275 {
+            b.read_exact(&mut right)?;
+        }
+        if t == 0
+            && matches!(
+                scene,
+                Scene::Alternating | Scene::FullTurns | Scene::Three | Scene::Overlap
+            )
+        {
             let ort = inference::environment()?;
             let mut det =
                 Detector::load(&ort, &lab.cfg.library().verified("yunet")?, Backend::Cpu)?;
@@ -309,12 +325,12 @@ fn assemble(lab: &Lab, scene: Scene) -> Result<PathBuf> {
             still.clone_from(&right);
         }
         match scene {
-            Scene::Alternating | Scene::Three | Scene::Overlap => {
+            Scene::Alternating | Scene::FullTurns | Scene::Three | Scene::Overlap => {
                 let columns = if scene == Scene::Three { 3 } else { 2 };
                 if t == 125 {
                     still.clone_from(&left);
                 }
-                let both = scene == Scene::Overlap;
+                let both = matches!(scene, Scene::Overlap | Scene::FullTurns);
                 tile(
                     &mut tile_frame,
                     if t < 125 || both { &left } else { &still },
@@ -360,10 +376,24 @@ struct Seen {
     samples: [Vec<f32>; 3],
     tracks: HashMap<TrackId, [usize; 3]>,
 }
+impl Scene {
+    fn stable_side(self, at: u64) -> Option<usize> {
+        let transition = if self == Self::FullTurns {
+            9900..12200
+        } else {
+            4900..6200
+        };
+        (at >= 1350 && !transition.contains(&at)).then_some(usize::from(at >= transition.end))
+    }
+}
 impl Seen {
     /// Check the persisted word labels as well as the live highlights. The
     /// tiles have fixed positions, so a track spanning two tiles is unsafe.
-    fn word_assignments(&self, rows: &[Segment]) -> Result<([usize; 2], usize, usize)> {
+    fn word_assignments(
+        &self,
+        scene: Scene,
+        rows: &[Segment],
+    ) -> Result<([usize; 2], usize, usize)> {
         let mut matched = [0; 2];
         let mut wrong = 0;
         let mut withheld = 0;
@@ -374,10 +404,9 @@ impl Seen {
             );
             for w in &row.words {
                 let t = w.start + (w.end - w.start) / 2;
-                if t < 1350 || (4900..6200).contains(&t) {
+                let Some(expected) = scene.stable_side(t) else {
                     continue;
-                }
-                let expected = usize::from(t >= 5000);
+                };
                 let Some(counts) = row.speaker.track.and_then(|id| self.tracks.get(&id)) else {
                     withheld += 1;
                     continue;
@@ -392,9 +421,9 @@ impl Seen {
         Ok((matched, wrong, withheld))
     }
     fn add(&mut self, s: &Monitor, scene: Scene, n: usize) {
-        if s.elapsed < 1350 || (4900..6200).contains(&s.elapsed) {
+        let Some(expected) = scene.stable_side(s.elapsed) else {
             return;
-        }
+        };
         self.observations += 1;
         if s.faces.len() >= n {
             self.all += 1;
@@ -409,7 +438,7 @@ impl Seen {
             if !f.uncertain && f.probability >= SPEAKING {
                 self.active[col] += 1;
                 speaking += 1;
-                if scene != Scene::Overlap && col != usize::from(s.elapsed >= 5000) {
+                if scene != Scene::Overlap && col != expected {
                     self.wrong += 1;
                 }
             }
@@ -458,7 +487,7 @@ fn two_alternating_three_visible_and_simultaneous() -> Result<()> {
                 "Too many wrong-side highlights"
             );
             ensure!(attributed > 0, "No visible speaker attribution");
-            let (matched, wrong, withheld) = seen.word_assignments(&rows)?;
+            let (matched, wrong, withheld) = seen.word_assignments(scene, &rows)?;
             println!(
                 "{scene:?} stable_words_per_side={matched:?} wrong_side_words={wrong} unassigned_or_unseen={withheld}"
             );
@@ -581,5 +610,32 @@ fn failed_autosave_is_interrupted_and_preserves_earlier_lines() -> Result<()> {
     let rows = lab.session(&stem, |_| {})?;
     ensure!(rows.len() > 1 && store.history()?[0].finished);
     ensure!(store.load(id)? == earlier);
+    Ok(())
+}
+
+#[test]
+#[ignore = "licensed full-length English and German turns"]
+fn full_english_and_german_turns_keep_visual_labels_on_the_correct_side() -> Result<()> {
+    let lab = Lab::new()?;
+    let scene = Scene::FullTurns;
+    let stem = assemble(&lab, scene)?;
+    let mut seen = Seen::default();
+    let rows = lab.session(&stem, |s| seen.add(s, scene, 2))?;
+    let (matched, wrong, withheld) = seen.word_assignments(scene, &rows)?;
+    println!(
+        "FullTurns stable_words_per_side={matched:?} wrong_side_words={wrong} unassigned_or_unseen={withheld} active={:?} wrong_side_polls={}",
+        seen.active, seen.wrong
+    );
+    ensure!(
+        matched.iter().all(|n| *n >= 5),
+        "Too few final labels on one side of the handover"
+    );
+    ensure!(wrong == 0, "A final label crossed the speaker handover");
+    ensure!(
+        seen.active[0] > 0
+            && seen.active[1] > 0
+            && seen.wrong * 10 < seen.active.iter().sum::<usize>(),
+        "Wrong-side or missing highlights"
+    );
     Ok(())
 }
