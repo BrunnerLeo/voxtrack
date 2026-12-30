@@ -29,16 +29,17 @@ const CANONICAL: [[f32; 2]; 5] = [
 #[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct Embedding(Vec<f32>);
 impl Embedding {
-    pub fn from_values(mut v: Vec<f32>) -> Result<Self> {
-        let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    pub fn from_values(v: Vec<f32>) -> Result<Self> {
+        let mut embedding = Self(v);
+        let norm = embedding.0.iter().map(|x| x * x).sum::<f32>().sqrt();
         ensure!(
-            v.len() == DIM && norm.is_finite() && norm > 1e-6,
+            embedding.0.len() == DIM && norm.is_finite() && norm > 1e-6,
             "Invalid face embedding"
         );
-        for x in &mut v {
+        for x in &mut embedding.0 {
             *x /= norm;
         }
-        Ok(Self(v))
+        Ok(embedding)
     }
     pub fn valid(&self) -> bool {
         self.0.len() == DIM && (self.cosine(self) - 1.).abs() < 1e-3
@@ -182,17 +183,17 @@ impl Encoder {
             }
         }
         mean /= N as f32;
-        ensure!(
-            (24.0..236.0).contains(&mean) && square / N as f32 - mean * mean > 100.,
-            "Face needs better lighting or contrast"
-        );
+        if !(24.0..236.0).contains(&mean) || square / N as f32 - mean * mean <= 100. {
+            self.aligned.as_mut_slice().zeroize();
+            anyhow::bail!("Face needs better lighting or contrast");
+        }
         let data = &self.aligned[..];
         let result = self.model.run(|session| {
             let x = TensorRef::from_array_view(([1usize, 3, SIDE, SIDE], data))?;
             let out = session.run(ort::inputs![x])?;
             Embedding::from_values(out[0].try_extract_tensor::<f32>()?.1.to_vec())
         });
-        self.aligned.fill(0.);
+        self.aligned.as_mut_slice().zeroize();
         result
     }
 }

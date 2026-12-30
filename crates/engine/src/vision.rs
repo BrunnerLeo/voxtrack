@@ -79,13 +79,66 @@ struct Memory {
     last: Ms,
     last_match: Option<Ms>,
     consensus: Consensus,
+    identity: Option<Identity>,
+    identity_since: Ms,
     crops: Crops,
 }
 struct Subject {
     signal: Signal,
     crops: Crops,
     since: Ms,
+    identity_since: Ms,
 }
+/// Two live faces cannot both acquire the same saved profile automatically.
+/// Prefer a single explicit user correction. Keep the visual tracks selectable.
+fn unique_profiles(signals: &mut [Signal]) {
+    if signals.len() < 2 {
+        return;
+    }
+    let mut counts = HashMap::<_, (usize, usize)>::new();
+    for signal in signals.iter() {
+        if let Some(id) = &signal.identity
+            && let Some(profile) = id.profile
+        {
+            let count = counts.entry(profile).or_default();
+            count.0 += 1;
+            count.1 += usize::from(id.manual);
+        }
+    }
+    for signal in signals {
+        if let Some(id) = &signal.identity
+            && let Some(profile) = id.profile
+        {
+            let (total, manual) = counts[&profile];
+            if total > 1 && (!id.manual || manual != 1) {
+                signal.identity = None;
+            }
+        }
+    }
+}
+
+impl Memory {
+    fn observe_identity(&mut self, at: Ms, identity: &Option<Identity>) {
+        if &self.identity != identity {
+            self.identity.clone_from(identity);
+            self.identity_since = at;
+        }
+    }
+}
+
+impl Subject {
+    fn score(&self, at: Ms, probability: f32) -> Signal {
+        let mut face = self.signal.clone();
+        // An overlapping AV window may begin before this particular identity
+        // was established, even though its visual track has existed longer.
+        if at < self.identity_since {
+            face.identity = None;
+        }
+        face.probability = probability;
+        face
+    }
+}
+
 pub(super) struct Job {
     at: Ms,
     subjects: Vec<Subject>,
@@ -286,8 +339,7 @@ pub(super) fn track(
                 } else {
                     1000 / u64::from(cfg.speaker_hz)
                 });
-        let mut faces = Vec::with_capacity(tracks.len());
-        let mut subjects = Vec::new();
+        let mut signals = Vec::with_capacity(tracks.len());
         let mut encoded = 0;
         for t in tracks {
             let m = memory.entry(t.id).or_default();
@@ -340,12 +392,19 @@ pub(super) fn track(
                     .and_then(|h| participant(h.id, false)),
                 None => None,
             };
-            let signal = Signal {
+            signals.push(Signal {
                 track: t.id,
                 identity,
                 probability: 0.,
                 ambiguous: t.ambiguous,
-            };
+            });
+        }
+        unique_profiles(&mut signals);
+        let mut faces = Vec::with_capacity(tracks.len());
+        let mut subjects = Vec::new();
+        for (t, signal) in tracks.iter().zip(signals) {
+            let m = memory.entry(t.id).or_default();
+            m.observe_identity(at, &signal.identity);
             faces.push(Face {
                 track: t.id,
                 name: signal.label(),
@@ -362,6 +421,7 @@ pub(super) fn track(
                 subjects.push(Subject {
                     signal,
                     crops: m.crops.clone(),
+                    identity_since: m.identity_since,
                     since: t.since,
                 });
             }
@@ -484,9 +544,7 @@ pub(super) fn classify(
                     obs.complete = false;
                     continue;
                 }
-                let mut face = subject.signal.clone();
-                face.probability = scores[i];
-                obs.faces.push(face);
+                obs.faces.push(subject.score(at, scores[i]));
             }
             timeline.insert(obs);
         }
@@ -520,6 +578,48 @@ pub(super) fn classify(
 mod tests {
     use super::*;
     use crate::Engine;
+    fn named(track: TrackId, profile: i64, manual: bool) -> Signal {
+        Signal {
+            track,
+            identity: Some(Identity {
+                profile: Some(profile),
+                name: "Test".into(),
+                manual,
+            }),
+            probability: 0.91,
+            ambiguous: false,
+        }
+    }
+
+    #[test]
+    fn ambiguous_profile_claims_are_withheld_but_user_correction_wins() {
+        let mut claims = [named(1, 7, false), named(2, 7, false), named(3, 8, false)];
+        unique_profiles(&mut claims);
+        assert!(claims[0].identity.is_none() && claims[1].identity.is_none());
+        assert_eq!(claims[2].identity.as_ref().unwrap().profile, Some(8));
+        let mut claims = [named(1, 7, false), named(2, 7, true)];
+        unique_profiles(&mut claims);
+        assert!(claims[0].identity.is_none());
+        assert!(claims[1].identity.as_ref().unwrap().manual);
+    }
+    #[test]
+    fn av_context_cannot_backdate_a_name() {
+        let mut m = Memory::default();
+        let signal = named(1, 5, false);
+        m.observe_identity(420, &signal.identity);
+        m.observe_identity(500, &signal.identity);
+        let subject = Subject {
+            signal,
+            crops: m.crops.clone(),
+            since: 120,
+            identity_since: m.identity_since,
+        };
+        assert_eq!(subject.score(400, 0.96).label(), "Person 1");
+        assert_eq!(subject.score(440, 0.96).label(), "Test");
+        m.observe_identity(510, &None);
+        m.observe_identity(540, &subject.signal.identity);
+        assert_eq!(m.identity_since, 540);
+    }
     fn face(since: Ms, at: Ms) -> Face {
         Face {
             track: 1,

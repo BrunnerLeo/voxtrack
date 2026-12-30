@@ -119,3 +119,9 @@
 - Audio disconnect and normal stop use the same DSP drain. The last callback is preserved up to the sample boundary with only the final 16 ms frame padded. A retry flushes pending speech immediately. Queue tests confirm fresh partials replace old ones, final windows retain their order, and any overflow is reported.
 - The player maintains integer sample phase across callback blocks, preserves the last buffered sample and reports playback errors. Audio playback from history is blocked during microphone capture to prevent feedback. Simulated 44.1 kHz and 48 kHz playback tests passed without physical output.
 - All 53 active release tests passed with Vulkan/QA on Windows, with Clippy warnings denied. The CPU workspace passed cross-target cargo check and Clippy on Windows targeting x86_64-unknown-linux-gnu using Clang and Debian headers. Linux linking, runtime and physical device recovery are unverified.
+
+## Ambiguous faces
+
+- Two simultaneous tracks claiming the same participant now lose the automatic name. A single explicit user correction takes precedence. Overlapping AV windows cannot attach a newly accepted name to observations earlier than the match. A missed detection breaks visual identity continuity even when the geometric tracking ID survives.
+- Rejected embedding vectors and the preallocated SFace input are cleared on validation failures. Overlapping new tracks are marked ambiguous from their first frame.
+- 56 active release tests passed. All three licensed scenario tests passed again in 113.84 s. Four of seven transcript segments acquired the expected saved name. No wrong-side activation was seen in stable intervals of the alternating and three-person composites. The overlap scene activated both faces together. These controls have limited scope.

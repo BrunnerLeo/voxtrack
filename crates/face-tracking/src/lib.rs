@@ -71,11 +71,19 @@ impl Track {
 #[derive(Default)]
 pub struct Tracker {
     next: TrackId,
+    last_update: Option<Ms>,
     tracks: Vec<Track>,
 }
 impl Tracker {
     pub fn update(&mut self, at: Ms, detections: &[Detection]) -> Vec<Track> {
+        let previous = self.last_update.replace(at);
         self.tracks.retain(|t| at.saturating_sub(t.at) <= 1400);
+        let overlaps = |j: usize| {
+            detections
+                .iter()
+                .enumerate()
+                .any(|(k, f)| k != j && f.rect.iou(detections[j].rect) > 0.26)
+        };
         let mut candidates = Vec::new();
         for (i, t) in self.tracks.iter().enumerate() {
             for (j, d) in detections.iter().enumerate() {
@@ -103,12 +111,10 @@ impl Tracker {
             let elapsed = at.saturating_sub(t.at);
             let old = t.face.rect.center();
             let new = det.rect.center();
-            let overlap = detections
-                .iter()
-                .enumerate()
-                .any(|(k, f)| k != j && f.rect.iou(det.rect) > 0.26);
-            t.ambiguous = competing || overlap;
-            t.reacquired = elapsed > 280;
+            t.ambiguous = competing || overlaps(j);
+            // Preserve a geometric ID across short gaps, but restart identity and
+            // enrollment after even one missed detection or an ambiguous crossing.
+            t.reacquired = elapsed > 280 || previous != Some(t.at);
             if t.reacquired || t.ambiguous {
                 t.velocity = [0.; 2];
                 t.since = at;
@@ -137,7 +143,7 @@ impl Tracker {
                 since: at,
                 at,
                 velocity: [0.; 2],
-                ambiguous: false,
+                ambiguous: overlaps(i),
                 reacquired: false,
             };
             visible.push(track.clone());
@@ -188,6 +194,22 @@ mod tests {
         assert_eq!(returned[0].id, 1);
         assert!(t.update(800, &[]).is_empty());
         assert_eq!(t.update(2800, &[det(30.)])[0].id, 3);
+    }
+    #[test]
+    fn new_overlaps_and_brief_misses_require_new_identity_evidence() {
+        let mut t = Tracker::default();
+        assert!(
+            t.update(0, &[det(20.), det(30.)])
+                .iter()
+                .all(|t| t.ambiguous)
+        );
+        let mut t = Tracker::default();
+        let initial = t.update(0, &[det(20.)])[0].clone();
+        assert!(t.update(80, &[]).is_empty());
+        let next = t.update(160, &[det(21.)])[0].clone();
+        assert_eq!(next.id, initial.id);
+        assert!(next.reacquired && next.since == 160);
+        assert!(!t.update(240, &[det(21.)])[0].reacquired);
     }
     #[test]
     fn crossing_raises_ambiguity_and_prediction_expires() {
