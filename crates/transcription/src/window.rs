@@ -53,7 +53,6 @@ pub struct Windowing {
     max: usize,
     initial_max: usize,
     overlap: usize,
-    first: bool,
     continuation: bool,
     cadence: usize,
     silence: usize,
@@ -75,7 +74,6 @@ impl Windowing {
             max,
             initial_max,
             overlap,
-            first: true,
             continuation: false,
             cadence,
             silence,
@@ -116,10 +114,12 @@ impl Windowing {
             }
             self.active = true;
         }
-        let deadline = if self.first {
-            self.initial_max
-        } else {
+        // Restart the short initial deadline after *every* pause. Only a
+        // continuous utterance needs the longer limit and acoustic overlap.
+        let deadline = if self.continuation {
             self.max
+        } else {
+            self.initial_max
         };
         if self.quiet >= self.silence {
             self.flush(emit);
@@ -127,7 +127,6 @@ impl Windowing {
             if self.voiced >= 7 {
                 let continues = self.quiet < 10;
                 emit(self.snapshot(true, continues));
-                self.first = false;
                 self.reset(if continues { self.overlap } else { 0 });
             } else {
                 self.flush(emit);
@@ -140,7 +139,6 @@ impl Windowing {
     pub fn flush(&mut self, mut emit: impl FnMut(Window)) {
         if self.active && self.voiced >= 7 {
             emit(self.snapshot(true, false));
-            self.first = false;
         } else if self.continuation {
             emit(Window {
                 start: self.frames.back().map_or(0, Frame::end),
@@ -446,6 +444,35 @@ mod tests {
             voice: if voice { 0.95 } else { 0. },
             rms: 0.05,
             samples: [0.05; N],
+        }
+    }
+    #[test]
+    fn short_deadline_restarts_on_each_new_turn_without_crossing_silence() {
+        for quality in [Quality::Fast, Quality::Balanced, Quality::Accurate] {
+            let mut windower = Windowing::new(quality);
+            let initial = windower.initial_max;
+            let mut out = vec![];
+            // A short first turn and enough silence to finalize it.
+            for i in 0..180 {
+                windower.push(frame(i, i < 80), false, |w| out.push(w));
+            }
+            assert_eq!(out.len(), 1);
+            let end = out[0].end();
+            for i in 180..180 + initial as Ms {
+                windower.push(frame(i, true), false, |w| out.push(w));
+            }
+            assert_eq!(out.len(), 2);
+            assert!(out[1].continues && out[1].start >= end);
+            assert_eq!(out[1].data.len(), initial * N);
+            let new_end = out[1].end();
+            for i in 180 + initial as Ms..180 + initial as Ms + windower.max as Ms {
+                windower.push(frame(i, true), false, |w| out.push(w));
+                if out.len() == 3 {
+                    break;
+                }
+            }
+            assert_eq!(out[2].data.len(), windower.max * N);
+            assert_eq!(new_end - out[2].start, windower.overlap as Ms * FRAME_MS);
         }
     }
     #[test]

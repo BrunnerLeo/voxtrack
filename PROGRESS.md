@@ -226,3 +226,9 @@
 - Session schema 3 saves audio events, microphone outages, dropped speech windows and an incomplete WAV flag in the same commit as the completion state. History marks affected sessions for review and JSON includes the available report. An older or interrupted session has no fabricated counts. An audio event may be a timing issue without missing words.
 - The migration test reopened an older protected row, preserved the transcript and verified a new capture report after restart. A second finalization cannot overwrite the report. The retry test checks that repeated attempts during one outage count once. All 75 active tests passed with release Clippy. A separate 60-second baseline replay passed the new report check with 120 saved words.
 - The installer and licensed scene checkers now explicitly require the completed report. Their updated assertions remain to be exercised in the final build.
+
+## Latency after pauses
+
+- The shorter first-line limit applies after every voice activity pause. Only continuous speech uses the larger overlapping window. Added a test for separate turns, silence and preserved overlap in all three modes. Formatting, release Clippy and 76 active tests passed.
+- A 6.016 s Balanced limit cost 12–13 more German edits and six more English edits on the development sample, so the continuing speech limit stays at 6.752 s. With only the new first-line restart, the development sample had 66/634 German and 90/753 English edits, compared with 65 and 90 before.
+- On a minute of German replay in two separate comparisons, the p95 word lag bins went from 7.3 to 5.1 s and from 7.0 to 4.6 s. Each run saved 120 words. In the repeated comparison, decoder calls increased from 37 to 42 and total Whisper compute increased from 13.1 s to 21.5 s. System load varied. The full timing, endurance and held-out comparisons remain pending.
