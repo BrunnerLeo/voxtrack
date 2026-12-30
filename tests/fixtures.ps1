@@ -38,6 +38,8 @@ function ConvertTo-VoxFixture([string] $Lang, [int] $Start, [string] $Stem) {
 foreach ($lang in @('de','en')) {
     ConvertTo-VoxFixture $lang 9 (Join-Path $Folder $lang)
 }
+# A separate excerpt from the same source, disjoint from the enrollment frames.
+ConvertTo-VoxFixture 'en' 125 (Join-Path $Folder 'en-return')
 if ($Meeting) {
     # Two fixed tiles over one minute. Keep the inactive face still. Each
     # soundtrack has its own one-second trailing pause, including at the seam.

@@ -217,6 +217,100 @@ fn consent_persistence_reopen_append_disable_reject_and_forget() -> Result<()> {
     lab.preview_recognition("en", None)
 }
 
+/// A second process gets only the closed, protected test database. It cannot
+/// see the parent's in-memory embeddings or cached model sessions.
+#[test]
+#[ignore = "licensed later excerpt, a second subject and the selected local models"]
+fn saved_profile_in_another_process_and_later_video() -> Result<()> {
+    const SOURCE: &str = "VOXTRACK_TEST_REOPEN_COPY";
+    const MARKER: &str = "Restart control complete";
+    let mut lab = Lab::new()?;
+    let Some(source) = env::var_os(SOURCE) else {
+        lab.enroll(None)?;
+        let result = std::process::Command::new(env::current_exe()?)
+            .args([
+                "--ignored",
+                "--exact",
+                "saved_profile_in_another_process_and_later_video",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(SOURCE, lab.cfg.storage.join("participants.sqlite"))
+            .output()?;
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        let summary = stdout.lines().find(|line| line.contains(MARKER));
+        ensure!(
+            result.status.success() && summary.is_some(),
+            "Restart probe failed. {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        if let Some(line) = summary {
+            println!("{line}");
+        }
+        return Ok(());
+    };
+
+    // Work exclusively on a copy in this process's own temporary directory.
+    // In particular, never open the input path as a writable SQLite database.
+    fs::copy(source, lab.cfg.storage.join("participants.sqlite"))?;
+    let gallery = identity_store::Store::open(&lab.cfg.storage)?;
+    let profiles = gallery.list()?;
+    ensure!(
+        profiles.len() == 1 && profiles[0].samples.len() == face_recognition::MIN_SAMPLES,
+        "Expected a single, four-sample test enrollment"
+    );
+    let id = profiles[0].id;
+    let clip = assemble_with_left(&lab, Scene::FullTurns, "en-return")?;
+    lab.cfg.recognize = true;
+    let mut visible = [0usize; 2];
+    let mut named = [0usize; 2];
+    let mut mismatch = false;
+    let rows = lab.session(&clip, |s| {
+        if s.elapsed < 1_350 {
+            return;
+        }
+        for f in &s.faces {
+            let side = usize::from(f.rect.center()[0] >= 320.);
+            visible[side] += 1;
+            if let Some(profile) = f.profile {
+                named[side] += 1;
+                mismatch |= profile != id;
+            }
+        }
+    })?;
+    ensure!(
+        visible.iter().all(|n| *n >= 10) && named[0] * 2 >= visible[0],
+        "Expected recognition on at least half the visible left-side observations"
+    );
+    ensure!(
+        !mismatch && named[1] == 0,
+        "Profile applied to an unrelated face"
+    );
+
+    let mut words = [0usize; 2];
+    let mut attributed = [0usize; 2];
+    for row in &rows {
+        ensure!(row.speaker.profile.is_none_or(|p| p == id));
+        for w in &row.words {
+            if let Some(side) = Scene::FullTurns.stable_side(w.start + (w.end - w.start) / 2) {
+                words[side] += 1;
+                attributed[side] += usize::from(row.speaker.profile == Some(id));
+            }
+        }
+    }
+    ensure!(
+        words.iter().all(|n| *n > 0) && attributed[0] > 0 && attributed[1] == 0,
+        "Expected the saved identity only during its own turn"
+    );
+    gallery.clear()?;
+    ensure!(gallery.list()?.is_empty());
+    lab.preview_recognition("en-return", None)?;
+    println!(
+        "{MARKER} named_polls={named:?} visible_polls={visible:?} named_words={attributed:?} words={words:?}"
+    );
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scene {
     Alternating,
@@ -258,9 +352,12 @@ fn tile(
 }
 /// Generate composites only in the temporary test directory. Keep source timing.
 fn assemble(lab: &Lab, scene: Scene) -> Result<PathBuf> {
+    assemble_with_left(lab, scene, "en")
+}
+fn assemble_with_left(lab: &Lab, scene: Scene, source: &str) -> Result<PathBuf> {
     let dir = &lab.fixtures;
     let stem = lab.root.path().join(format!("{scene:?}"));
-    let en = audio(&dir.join("en.wav"))?;
+    let en = audio(&dir.join(format!("{source}.wav")))?;
     let de = audio(&dir.join("de.wav"))?;
     let mut wav = hound::WavWriter::create(
         stem.with_extension("wav"),
@@ -296,7 +393,7 @@ fn assemble(lab: &Lab, scene: Scene) -> Result<PathBuf> {
         wav.write_sample(sample)?;
     }
     wav.finalize()?;
-    let mut a = BufReader::new(File::open(dir.join("en.rgb"))?);
+    let mut a = BufReader::new(File::open(dir.join(format!("{source}.rgb")))?);
     let mut b = BufReader::new(File::open(dir.join("de.rgb"))?);
     let mut out = BufWriter::new(File::create(stem.with_extension("rgb"))?);
     let mut left = vec![0; STRIDE];
