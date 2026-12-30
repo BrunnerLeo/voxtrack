@@ -1,0 +1,16 @@
+[package]
+name = "session-store"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+common.workspace = true
+identity-store.workspace = true
+rusqlite.workspace = true
+csv.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+time.workspace = true

@@ -54,3 +54,8 @@
 
 - Protected local profile rows, explicit consent requirement, four-sample minimum, sample consistency and a 24-sample cap. Two-step schema migration, rename, recognition toggle, add samples, delete and clear implemented.
 - Three Windows tests passed for authentication failures, database upgrades, repeated enrollment, reboot-like reopen, disable and deletion. SQLite uses secure_delete and rollback journals. Non-Windows builds require a separate user-provided 32-byte key. Hardware sign-in and Linux testing remain outside this run.
+
+## Sessions
+
+- Session metadata and independent, protected transcript rows support incremental append, crash recovery of committed segments, atomic multi-row edits and history. Retention targets only explicitly registered WAV files.
+- Three Windows tests passed for autosave, rollback, scoped retention and TXT, Markdown, CSV, JSON, SRT and WebVTT output. WAV and export files are plaintext by design and require explicit user actions. Playback and desktop wiring remain.

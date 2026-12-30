@@ -36,7 +36,7 @@ whisper-rs = { version = "0.16", features = ["tracing_backend"] }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24", "directml"] }
 rustfft = "6.4"
 image = { version = "0.25", default-features = false, features = ["jpeg","png"] }
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 time = { version = "0.3", features = ["formatting","local-offset"] }
 sha2 = "0.10"
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }
