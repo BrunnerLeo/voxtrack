@@ -1,0 +1,35 @@
+[package]
+name = "engine"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+active-speaker.workspace = true
+audio-capture.workspace = true
+anyhow.workspace = true
+common.workspace = true
+crossbeam-channel.workspace = true
+crossbeam-queue.workspace = true
+directories.workspace = true
+face-recognition.workspace = true
+face-tracking.workspace = true
+hound.workspace = true
+identity-store.workspace = true
+inference.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+session-store.workspace = true
+synchronization.workspace = true
+sysinfo.workspace = true
+tempfile.workspace = true
+tracing.workspace = true
+transcription.workspace = true
+video-capture.workspace = true
+
+[features]
+vulkan = ["transcription/vulkan"]
+
+[dev-dependencies]
+tracing-subscriber.workspace = true

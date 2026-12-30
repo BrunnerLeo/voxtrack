@@ -16,6 +16,8 @@ impl Window {
 /// Time bounds are integral 16 ms frames. Partial results replace one another.
 pub struct Windowing {
     max: usize,
+    initial_max: usize,
+    first: bool,
     cadence: usize,
     silence: usize,
     frames: VecDeque<Frame>,
@@ -35,6 +37,12 @@ impl Windowing {
         };
         Self {
             max,
+            initial_max: match quality {
+                Quality::Fast => 150,
+                Quality::Balanced => 196,
+                Quality::Accurate => max,
+            },
+            first: true,
             cadence,
             silence,
             frames: VecDeque::with_capacity(max + 2),
@@ -75,7 +83,15 @@ impl Windowing {
             self.active = true;
         }
         let paused = self.quiet >= self.silence;
-        if paused || self.frames.len() >= self.max {
+        if paused
+            || self.frames.len()
+                >= if self.first {
+                    self.initial_max
+                } else {
+                    self.max
+                }
+        {
+            self.first = false;
             if self.voiced >= 7 {
                 emit(self.snapshot(true));
             }
@@ -219,7 +235,7 @@ mod tests {
             });
         }
         w.flush(|x| spans.push((x.start, x.end())));
-        assert_eq!(spans.len(), 3);
+        assert_eq!(spans.len(), 4);
         assert_eq!(spans[0].1 - spans[1].0, OVERLAP as Ms * 16);
         assert!(spans[0].0 > 2500);
     }

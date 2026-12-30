@@ -76,9 +76,9 @@ impl AudioTape {
 }
 
 /// Keep only grayscale AV crops in RAM, with no facial images on disk.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Crops {
-    frames: VecDeque<(Ms, Vec<u8>)>,
+    frames: VecDeque<(Ms, std::sync::Arc<Vec<u8>>)>,
 }
 impl Crops {
     pub fn push(&mut self, source: &Frame, rect: Rect) {
@@ -98,7 +98,8 @@ impl Crops {
                 .front()
                 .is_some_and(|(at, _)| source.at - *at > 1500)
         {
-            self.frames.pop_front().unwrap().1
+            std::sync::Arc::try_unwrap(self.frames.pop_front().unwrap().1)
+                .unwrap_or_else(|_| vec![0; PLANE])
         } else {
             vec![0; PLANE]
         };
@@ -114,7 +115,8 @@ impl Crops {
             let [r, g, b] = source.sample(x, y, 110.);
             *p = (0.299 * r + 0.587 * g + 0.114 * b).round() as u8;
         }
-        self.frames.push_back((source.at, pixels));
+        self.frames
+            .push_back((source.at, std::sync::Arc::new(pixels)));
     }
     pub fn sample(&self, start: Ms, out: &mut [f32]) -> bool {
         if out.len() != VIDEO || self.frames.len() < 8 {
@@ -136,7 +138,7 @@ impl Crops {
             if at.abs_diff(target) > 280 {
                 return false;
             }
-            for (d, s) in dst.iter_mut().zip(pixels) {
+            for (d, s) in dst.iter_mut().zip(pixels.iter()) {
                 *d = *s as f32;
             }
         }

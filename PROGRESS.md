@@ -59,3 +59,10 @@
 
 - Session metadata and independent, protected transcript rows support incremental append, crash recovery of committed segments, atomic multi-row edits and history. Retention targets only explicitly registered WAV files.
 - Three Windows tests passed for autosave, rollback, scoped retention and TXT, Markdown, CSV, JSON, SRT and WebVTT output. WAV and export files are plaintext by design and require explicit user actions. Playback and desktop wiring remain.
+
+## Integrated pipeline
+
+- Worker paths for camera, microphone, recognition, audiovisual classification, transcription and supervision share a capture clock. Camera previews share frames. ASR prioritizes finals over disposable partials. The model cache reuses a warmed speech session. Manual face overrides and multi-sample enrollment are available to callers.
+- Three lifecycle/config tests passed. Realtime German and English ten-second RGB/PCM fixture replays reached encrypted autosave, reload and clean shutdown. Small Q5 with Vulkan/DirectML delivered first partials in 1.35/1.32 s and first finals in 3.67/3.59 s after capture started. Both reported zero dropped audio or speech windows. Visual assignments covered 17/20 and 35/38 decoded words. Coverage is not accuracy.
+- Initial replay ran tracking below 10 Hz. Preserving scheduler phase raised measured tracking above 12 Hz on the 25 FPS fixtures. Shortened the first balanced window to improve finalization latency.
+- Native desktop, sustained evaluation and packaged release still in progress.
