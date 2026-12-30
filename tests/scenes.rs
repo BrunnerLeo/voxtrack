@@ -9,7 +9,7 @@ use std::{
     collections::HashMap,
     env,
     fs::{self, File},
-    io::{BufReader, BufWriter, Read, Write},
+    io::{BufReader, BufWriter, Read, Seek, Write},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -221,6 +221,7 @@ fn consent_persistence_reopen_append_disable_reject_and_forget() -> Result<()> {
 enum Scene {
     Alternating,
     FullTurns,
+    MovingDistractor,
     Overlap,
     Three,
     Dark,
@@ -270,7 +271,7 @@ fn assemble(lab: &Lab, scene: Scene) -> Result<PathBuf> {
             sample_format: hound::SampleFormat::Int,
         },
     )?;
-    let n = if scene == Scene::FullTurns {
+    let n = if matches!(scene, Scene::FullTurns | Scene::MovingDistractor) {
         525
     } else if matches!(scene, Scene::Silent | Scene::Noise | Scene::QuietNoise) {
         100
@@ -280,8 +281,8 @@ fn assemble(lab: &Lab, scene: Scene) -> Result<PathBuf> {
     let mut rng = 3181u32;
     for i in 0..n * 640 {
         let sample = match scene {
-            Scene::FullTurns if i >= 176000 => de[i - 176000],
-            Scene::FullTurns if i >= 160000 => 0,
+            Scene::FullTurns | Scene::MovingDistractor if i >= 176000 => de[i - 176000],
+            Scene::FullTurns | Scene::MovingDistractor if i >= 160000 => 0,
             Scene::Alternating | Scene::Three if i >= 80000 => de[i],
             Scene::Overlap => ((i32::from(en[i]) + i32::from(de[i])) / 2) as i16,
             Scene::Silent => 0,
@@ -305,18 +306,41 @@ fn assemble(lab: &Lab, scene: Scene) -> Result<PathBuf> {
     let third = image::open(dir.join("astronaut.png"))?.into_rgb8();
     let mut still = Vec::new();
     for t in 0..n {
-        // In the long handover, preserve the complete ten seconds on each
-        // side and freeze the inactive tile. Leave one second between turns.
-        if scene != Scene::FullTurns || t < 250 {
-            a.read_exact(&mut left)?;
-        }
-        if scene != Scene::FullTurns || t == 0 || t > 275 {
-            b.read_exact(&mut right)?;
+        match scene {
+            Scene::FullTurns => {
+                // Freeze the inactive tile. Leave one second between turns.
+                if t < 250 {
+                    a.read_exact(&mut left)?;
+                }
+                if t == 0 || t > 275 {
+                    b.read_exact(&mut right)?;
+                }
+            }
+            Scene::MovingDistractor => {
+                // Both turns show exactly the same moving faces. Only the
+                // soundtrack changes. Freeze both for the one-second pause.
+                if t == 275 {
+                    a.rewind()?;
+                    b.rewind()?;
+                }
+                if !(250..275).contains(&t) {
+                    a.read_exact(&mut left)?;
+                    b.read_exact(&mut right)?;
+                }
+            }
+            _ => {
+                a.read_exact(&mut left)?;
+                b.read_exact(&mut right)?;
+            }
         }
         if t == 0
             && matches!(
                 scene,
-                Scene::Alternating | Scene::FullTurns | Scene::Three | Scene::Overlap
+                Scene::Alternating
+                    | Scene::FullTurns
+                    | Scene::Three
+                    | Scene::Overlap
+                    | Scene::MovingDistractor
             )
         {
             let ort = inference::environment()?;
@@ -331,12 +355,19 @@ fn assemble(lab: &Lab, scene: Scene) -> Result<PathBuf> {
             still.clone_from(&right);
         }
         match scene {
-            Scene::Alternating | Scene::FullTurns | Scene::Three | Scene::Overlap => {
+            Scene::Alternating
+            | Scene::FullTurns
+            | Scene::Three
+            | Scene::Overlap
+            | Scene::MovingDistractor => {
                 let columns = if scene == Scene::Three { 3 } else { 2 };
                 if t == 125 {
                     still.clone_from(&left);
                 }
-                let both = matches!(scene, Scene::Overlap | Scene::FullTurns);
+                let both = matches!(
+                    scene,
+                    Scene::Overlap | Scene::FullTurns | Scene::MovingDistractor
+                );
                 tile(
                     &mut tile_frame,
                     if t < 125 || both { &left } else { &still },
@@ -384,7 +415,7 @@ struct Seen {
 }
 impl Scene {
     fn stable_side(self, at: u64) -> Option<usize> {
-        let transition = if self == Self::FullTurns {
+        let transition = if matches!(self, Self::FullTurns | Self::MovingDistractor) {
             9900..12200
         } else {
             4900..6200
@@ -647,6 +678,42 @@ fn full_english_and_german_turns_keep_visual_labels_on_the_correct_side() -> Res
             && seen.active[1] > 0
             && seen.wrong * 10 < seen.active.iter().sum::<usize>(),
         "Wrong-side or missing highlights"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "licensed two-face replay with simultaneous silent articulation"]
+fn only_the_soundtrack_changes_while_both_faces_are_moving() -> Result<()> {
+    let lab = Lab::new()?;
+    let scene = Scene::MovingDistractor;
+    let stem = assemble(&lab, scene)?;
+    let mut seen = Seen::default();
+    let rows = lab.session(&stem, |s| seen.add(s, scene, 2))?;
+    let (matched, wrong, withheld) = seen.word_assignments(scene, &rows)?;
+    println!(
+        "MovingDistractor stable_words_per_side={matched:?} wrong_side_words={wrong} unassigned_or_unseen={withheld} two_faces={}/{} active={:?} wrong_side_polls={} simultaneous={}",
+        seen.all, seen.observations, seen.active, seen.wrong, seen.simultaneous
+    );
+    ensure!(
+        seen.all > 10 && seen.all * 2 >= seen.observations && !rows.is_empty(),
+        "Missing video or transcript"
+    );
+    // This is an ambiguity control. Forcing a minimum number of guesses
+    // rewarded false positives on other dubs. The frozen-tile controls
+    // independently require positive coverage on both sides.
+    ensure!(
+        matched.iter().sum::<usize>() + withheld + wrong >= 12,
+        "Insufficient speech for the control"
+    );
+    ensure!(wrong == 0, "An unrelated moving face received a word");
+    ensure!(
+        seen.wrong * 4 < seen.observations,
+        "Too many unrelated highlights"
+    );
+    ensure!(
+        seen.wrong.saturating_sub(seen.simultaneous) * 20 < seen.observations,
+        "The silent face appeared to be the only speaker too often"
     );
     Ok(())
 }

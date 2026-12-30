@@ -154,3 +154,17 @@ fn manually_labeled_tracks_do_not_create_profile_ids_and_conflicting_labels_are_
     assert!(speaker.corrected);
     assert_eq!(timeline.attribute(650, 1500).name, "Unknown");
 }
+
+#[test]
+fn a_marginal_lead_over_an_uncertain_face_cannot_name_a_speaker() {
+    let mut t = Timeline::default();
+    scene(&mut t, 0, 1, &[0.78, 0.52]);
+    let speaker = t.attribute(300, 700);
+    assert_eq!(speaker.name, "Unknown");
+    assert_eq!(speaker.profile, None);
+    assert_eq!(speaker.track, None);
+    scene(&mut t, 1000, 1, &[0.95, 0.45]);
+    assert_eq!(t.attribute(1300, 1700).profile, Some(7));
+    scene(&mut t, 2000, 1, &[0.52, 0.78]);
+    assert_eq!(t.attribute(2300, 2700).track, None);
+}

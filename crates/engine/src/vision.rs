@@ -1,3 +1,4 @@
+mod pair;
 use crate::{Assignment, Face, Settings, Shared};
 use active_speaker::{Classifier, Crops, FRAMES, PERIOD, SAMPLES, smooth};
 use anyhow::Result;
@@ -142,8 +143,17 @@ impl Subject {
 
 pub(super) struct Job {
     at: Ms,
+    layout_since: Ms,
     subjects: Vec<Subject>,
     usable: bool,
+}
+
+impl Job {
+    // When somebody leaves the picture, the remaining faces cannot supply
+    // complete evidence about an earlier interval with more candidates.
+    fn covers(&self, at: Ms) -> bool {
+        at >= self.layout_since && (!self.subjects.is_empty() || self.at.saturating_sub(at) <= 280)
+    }
 }
 
 /// Sparse exposure gate. An empty, dark or blown-out view cannot supply evidence
@@ -291,6 +301,7 @@ pub(super) fn track(
     let mut detection = Cadence::default();
     let mut speaker = Cadence::default();
     let mut last_detection = None;
+    let mut layout_since = 0;
     let mut warned = false;
     while !shared.stopped() {
         let Some(frame) = input.pop() else {
@@ -324,6 +335,12 @@ pub(super) fn track(
                     continue;
                 }
             };
+            let next = tracker.update(at, &detections);
+            let key = |t: &Track| (t.id, t.since, t.ambiguous);
+            if last_detection.is_none() || visible.iter().map(key).ne(next.iter().map(key)) {
+                layout_since = at;
+            }
+            visible = next;
             last_detection = Some(at);
             shared.detect_count.fetch_add(1, Ordering::Relaxed);
             {
@@ -332,7 +349,6 @@ pub(super) fn track(
                 s.metrics.detector = detector.label().into();
                 s.metrics.vision_adapter = detector.adapter().map(str::to_owned);
             }
-            visible = tracker.update(at, &detections);
             memory.retain(|_, m| at.saturating_sub(m.last) < 1600);
             if let Some(enc) = encoder.as_mut() {
                 enrollment(cfg, shared, enc, &frame, &visible);
@@ -462,6 +478,7 @@ pub(super) fn track(
             if jobs
                 .force_push(Job {
                     at,
+                    layout_since,
                     subjects,
                     usable,
                 })
@@ -492,11 +509,34 @@ pub(super) fn track(
     Ok(())
 }
 
+/// Live double highlights require independent timing support for both
+/// tracks. Keep the original integrated scores in the word timeline.
+fn preview_conflict(faces: &mut [Face], at: Ms, both: bool) {
+    let [a, b] = faces else {
+        return;
+    };
+    if a.scored_at != Some(at) || b.scored_at != Some(at) {
+        return;
+    }
+    let peak = a.probability.max(b.probability);
+    let next = a.probability.min(b.probability);
+    let unsure = if next >= SPEAKING {
+        !both
+    } else {
+        peak >= SPEAKING && peak - next < synchronization::MARGIN
+    };
+    if unsure {
+        a.uncertain = true;
+        b.uncertain = true;
+    }
+}
+
 pub(super) fn classify(
     shared: &Shared,
     mut classifier: Classifier,
     jobs: &ArrayQueue<Job>,
 ) -> Result<()> {
+    let mut pair = pair::Pair::default();
     let mut audio = vec![0.; SAMPLES];
     let mut warned = false;
     while !shared.stopped() || !jobs.is_empty() {
@@ -508,10 +548,12 @@ pub(super) fn classify(
             let tape = shared.tape.lock();
             let end = tape.end().min(job.at);
             if end < 1015 || job.at.saturating_sub(end) > 180 {
+                pair.reset();
                 continue;
             }
             let start = end - 1015;
             let Some(v) = tape.read(start, &mut audio) else {
+                pair.reset();
                 continue;
             };
             (start, v)
@@ -523,7 +565,8 @@ pub(super) fn classify(
             classifier.set_audio(&audio)?;
         }
         let mut complete = job.usable;
-        for subject in &job.subjects {
+        let mut timing = [None; 2];
+        for (i, subject) in job.subjects.iter().enumerate() {
             if subject.signal.ambiguous {
                 complete = false;
                 continue;
@@ -531,8 +574,13 @@ pub(super) fn classify(
             let scores = if !heard {
                 [0.; FRAMES]
             } else {
-                match classifier.predict(start, &subject.crops) {
-                    Ok(Some(scores)) => smooth(&scores, &voice),
+                match classifier.predict_track(start, &subject.crops, job.subjects.len() == 2) {
+                    Ok(Some(prediction)) => {
+                        if let Some(slot) = timing.get_mut(i) {
+                            *slot = prediction.synchrony;
+                        }
+                        smooth(&prediction.scores, &voice)
+                    }
                     Ok(None) => {
                         complete = false;
                         continue;
@@ -549,11 +597,21 @@ pub(super) fn classify(
             };
             evaluated.push((subject, scores));
         }
+        let both = if let [Some(a), Some(b)] = timing
+            && complete
+        {
+            let key =
+                std::array::from_fn(|i| (job.subjects[i].signal.track, job.subjects[i].since));
+            pair.both_supported(job.at, key, [a, b])
+        } else {
+            pair.reset();
+            false
+        };
         let ms = begin.elapsed().as_secs_f32() * 1000.;
         let mut timeline = shared.timeline.write();
         for i in 0..FRAMES {
             let at = start + i as Ms * PERIOD + PERIOD / 2;
-            if job.subjects.is_empty() && job.at.saturating_sub(at) > 280 {
+            if !job.covers(at) {
                 continue;
             }
             let active = voice[i.saturating_sub(1)..(i + 2).min(FRAMES)]
@@ -597,6 +655,7 @@ pub(super) fn classify(
             face.scored_at = Some(job.at);
             face.uncertain = (UNCERTAIN..SPEAKING).contains(&prob) || !complete;
         }
+        preview_conflict(&mut s.faces, job.at, both);
     }
     Ok(())
 }
@@ -630,6 +689,29 @@ mod tests {
         assert!(claims[1].identity.as_ref().unwrap().manual);
     }
     #[test]
+    fn later_visibility_cannot_overwrite_earlier_speaker_evidence() {
+        let mut job = Job {
+            at: 2000,
+            layout_since: 1800,
+            usable: true,
+            subjects: vec![Subject {
+                signal: named(2, 7, false),
+                crops: Crops::default(),
+                identity_since: 0,
+                since: 0,
+            }],
+        };
+        // The second person was present throughout. The first just left.
+        assert!(!job.covers(1600));
+        assert!(job.covers(1800));
+        job.subjects.clear();
+        assert!(!job.covers(1760));
+        assert!(job.covers(1840));
+        job.layout_since = 0;
+        assert!(!job.covers(1600));
+    }
+
+    #[test]
     fn av_context_cannot_backdate_a_name() {
         let mut m = Memory::default();
         let signal = named(1, 5, false);
@@ -659,6 +741,27 @@ mod tests {
             uncertain: false,
             ambiguous: false,
             scored_at: None,
+        }
+    }
+
+    #[test]
+    fn two_face_preview_marks_unresolved_competition_without_changing_scores() {
+        for (a, b, both, unsure) in [
+            (0.92, 0.93, false, true),
+            (0.92, 0.93, true, false),
+            (0.75, 0.65, false, true),
+            (0.78, 0.52, false, true),
+            (0.91, 0.40, false, false),
+        ] {
+            let mut faces = [face(0, 2000), face(0, 2000)];
+            faces[1].track = 2;
+            for (f, p) in faces.iter_mut().zip([a, b]) {
+                f.probability = p;
+                f.scored_at = Some(2000);
+            }
+            preview_conflict(&mut faces, 2000, both);
+            assert_eq!(faces.each_ref().map(|f| f.uncertain), [unsure; 2]);
+            assert_eq!(faces.map(|f| f.probability), [a, b]);
         }
     }
 

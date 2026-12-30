@@ -34,10 +34,27 @@ Use a dedicated fixture directory. The script checks source hashes, then regener
 
 - A temporary gallery exercises an explicit consent rejection, four-sample enrollment, additional samples, recognition in a fresh engine, disabled recognition, a different unseen subject, a renamed participant, WAV alignment and deletion. This is a functional test of the matching pipeline. No population error rate follows from a same-source match.
 - Two speakers alternate at five seconds. A three-person scene adds a stationary distractor. Another scene overlays simultaneous speech. Monitor polls verify activation, identity rejection and uncertainty. For the alternating scenes, the test also compares committed words to each visual track’s tile in stable time intervals. It omits the first 1.35 s and the handover interval from 4.9 to 6.2 s. A longer test plays the entire English input, one second of silence and the entire German input. Its scoring omits the first 1.35 s and the handover interval from 9.9 to 12.2 s. It requires at least five correctly attributed words per side and no wrong-side words in the scored intervals. The source clips contain changing facial visibility. Polls are correlated and should not be treated as independent labels.
+- A harder control shows the same two moving tiles twice, changing only the soundtrack. During the first turn only English is audible. During the second only German is audible. It uses the same scoring intervals as the longer frozen-tile test. A highlighted face can be a false positive even if the corresponding words are saved as **Unknown**. The test reports live highlights separately from committed labels.
 - Off-camera speech requires usable visual evidence. Dark frames must yield unknown attribution. Silent mouth movement and synthetic noise must produce no final text or highlighted speakers. A separate low-level test divides the English signal by 64 and compares it with quiet white noise.
 - A test-only SQLite trigger in a temporary directory deliberately fails the second speech write. It checks interruption status, preservation of the first batch and successful use after the trigger is removed.
 - The QA build injects egui events into its own window, imports a selected kit from disk and transitions from preview to recording. It exercises temporary naming, the performance dialog, autosave, history, selection, editing, search and export options. The script prints the location of local screenshots, model copies, test database and `result.json`. Keep this folder private and discard it after inspection. Use `-StaticOnly` for setup pages without model files. `-Cpu` runs a CPU build with a longer replay so that speech can finalize before face interaction. `-Profiles` adds the participant manager workflow using the same licensed video in an isolated directory. The test drives the consent controls with a fixture name, checks that changing this name clears consent, enrolls four samples, renames, disables and re-enables recognition, recognizes the profile in a fresh preview, appends four new samples and verifies deletion. A successful profile test reports `gallery_verified` as true. The QA feature is excluded from distribution.
 - See [benchmarks](../benchmarks/README.md) for timings and a real-time endurance run. Capture hardware must only be exercised with permission. The optional device-check example requires an explicit consent flag and is not part of the automatic suite.
+
+## Extra competing-mouth controls
+
+The standard suite includes a 21-second test with two moving tiles. The extra command below checks three other pairings. Run it with the same model and fixture settings as above. It verifies the original media, refreshes the standard 9–19 s extracts, makes a temporary pair of inputs for each case and runs only the competition test. No further download is needed. It needs about 750 MB of temporary storage while scoring a composite.
+
+```powershell
+.\tests\fixtures.ps1 -Folder $env:VOXTRACK_FIXTURES -FFmpeg ffmpeg.exe -TestCompetition
+```
+
+| Left excerpt (seconds) | Right excerpt (seconds) |
+| --- | --- |
+| English 20–30 | German 4–14 |
+| English 36–46 | English 75–85 |
+| English 125–135 | German 9–19 |
+
+The second case deliberately shows the same person twice at different times. The slots keep their original filenames. Every case plays the left audio, pauses for a second, then repeats the moving tiles with only the right audio. It excludes the first 1.35 s and the handover from 9.9 to 12.2 s, requires at least twelve scored words, forbids wrong-side labels, and counts unassigned or unobserved tracks separately. The silent side must be highlighted in less than a quarter of stable monitor polls and highlighted alone in less than 5%. An ambiguous clip can pass with all words withheld. Positive coverage is required separately for ordinary turn taking. These related excerpts are development controls, not an independent population benchmark.
 
 ## Speech accuracy controls
 

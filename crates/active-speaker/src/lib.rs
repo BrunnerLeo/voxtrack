@@ -1,5 +1,6 @@
 //! Timestamp-aligned audio and video for the licensed Light-ASD audiovisual model.
 mod mfcc;
+mod timing;
 use anyhow::{Result, ensure};
 use audio_capture::Frame as Audio;
 use common::{Backend, Ms};
@@ -10,6 +11,7 @@ use inference::{
 };
 pub use mfcc::Mfcc;
 use std::{collections::VecDeque, path::Path};
+pub use timing::Synchrony;
 use video_capture::Frame;
 
 pub const SAMPLES: usize = 16_240;
@@ -144,6 +146,11 @@ impl Crops {
     }
 }
 
+pub struct Prediction {
+    pub scores: [f32; FRAMES],
+    pub synchrony: Option<Synchrony>,
+}
+
 pub struct Classifier {
     model: Model,
     mfcc: Mfcc,
@@ -171,13 +178,21 @@ impl Classifier {
         Ok(())
     }
     pub fn predict(&mut self, start: Ms, crops: &Crops) -> Result<Option<[f32; FRAMES]>> {
+        Ok(self.predict_track(start, crops, false)?.map(|p| p.scores))
+    }
+    pub fn predict_track(
+        &mut self,
+        start: Ms,
+        crops: &Crops,
+        compare: bool,
+    ) -> Result<Option<Prediction>> {
         if !crops.sample(start, &mut self.video) {
             return Ok(None);
         }
-        let audio = &self.audio[..];
+        let audio = &self.audio;
         let video = &self.video[..];
         self.model.run(|session| {
-            let a = TensorRef::from_array_view(([1usize, 100, 13], audio))?;
+            let a = TensorRef::from_array_view(([1usize, 100, 13], &audio[..]))?;
             let v = TensorRef::from_array_view(([1usize, FRAMES, SIDE, SIDE], video))?;
             let out = session.run(ort::inputs![a, v])?;
             let scores = out[0].try_extract_tensor::<f32>()?.1;
@@ -185,7 +200,15 @@ impl Classifier {
                 scores.len() == FRAMES && scores.iter().all(|p| (0.0..=1.0).contains(p)),
                 "Invalid Light-ASD output"
             );
-            Ok(Some(std::array::from_fn(|i| scores[i])))
+            let synchrony = if compare {
+                timing::estimate(audio, video)
+            } else {
+                None
+            };
+            Ok(Some(Prediction {
+                scores: std::array::from_fn(|i| scores[i]),
+                synchrony,
+            }))
         })
     }
 }

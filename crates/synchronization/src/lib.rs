@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, HashMap};
 
 pub const SPEAKING: f32 = 0.70;
 pub const UNCERTAIN: f32 = 0.38;
-const MARGIN: f32 = 0.16;
+/// When the runner-up reaches the uncertain band, require a lead at
+/// least as wide as the band before committing a single speaker.
+pub const MARGIN: f32 = SPEAKING - UNCERTAIN;
 const TICK: Ms = 40;
 const HISTORY: Ms = 180_000;
 

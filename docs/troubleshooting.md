@@ -39,6 +39,7 @@ After preparing the [licensed inputs](../tests/README.md) and verified Small kit
 - **Camera blocked or slow.** Check the ThinkPad shutter, camera permission and other apps using the camera. Use a color camera. Try 1280 × 720 at 30 FPS, then 640 × 480. Device negotiation may change the requested mode. You can continue audio-only with **No camera**.
 - **Camera preview without active speaker scores.** Preview alone has no audio. Start a session with consent. Allow at least a second of synchronized face crops and speech. Severe darkness, a covered mouth, motion, audio delay or multiple overlapping voices can keep the result uncertain.
 - **Missing or incorrect names.** Make sure global recognition and the profile are enabled. Face the lens in good light. Add samples from a second angle with renewed consent. A higher threshold is more conservative. If profiles look too similar, a match can be withheld even above threshold. Use **Keep unnamed** or an explicit label. Correct saved lines separately with **Set speaker**.
+- **Two faces highlighted for one voice.** The model can mistake unrelated mouth movement for speech, especially when people speak in a room with a TV or a remote call. It may show both as active and leave a passage unnamed. Review the saved lines and apply a speaker correction in History.
 - **Off-camera or Unknown.** The classifier needs a clear advantage for a visible face before assigning speech. Off-camera is an inference from speech and a usable view. A recording of someone on a screen, audio from speakers or a missed face can confuse this test. Unknown is also expected for audio-only sessions.
 
 ## Slow transcription
@@ -55,6 +56,8 @@ After preparing the [licensed inputs](../tests/README.md) and verified Small kit
 Playback requires a completed session, an existing retained WAV and an available default output device. Playback is disabled during microphone capture. Old recordings can expire independently of text. Editing a line removes stale word timestamps from that line. JSON preserves word details elsewhere.
 
 In **History**, **Check audio** flags a completed session with a microphone outage, an audio timing or loss event, a dropped speech window or an incomplete WAV. Open the session to see counts. An audio timing warning alone does not establish missing words. Repeated connection attempts during one outage count once. Sessions saved before these counts were introduced have no final capture report.
+
+Before a long session, check the laptop’s power, sleep settings and available storage. VoxTrack does not change Windows power settings. Sleep or a reboot can interrupt capture.
 
 If a session stopped unexpectedly, look in **History** for committed lines. In-progress partial text can be lost. If autosave reports an error, check disk space and permissions before starting another recording. Protected records need their original account or Linux key. **Do not reset or replace a missing key to try to recover existing records.** See [privacy](privacy.md).
 

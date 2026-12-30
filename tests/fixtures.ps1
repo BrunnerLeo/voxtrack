@@ -4,7 +4,8 @@
 param(
     [string] $Folder = (Join-Path $env:LOCALAPPDATA 'VoxTrackBuild\media'),
     [string] $FFmpeg = 'ffmpeg.exe',
-    [switch] $Download
+    [switch] $Download,
+    [switch] $TestCompetition
 )
 $ErrorActionPreference = 'Stop'
 $Folder = [IO.Path]::GetFullPath($Folder)
@@ -28,9 +29,45 @@ function Get-VoxFixture([string] $Name,[string] $Url,[string] $Sha) {
 Get-VoxFixture 'de.webm' 'https://upload.wikimedia.org/wikipedia/commons/a/ae/Liebich%2C_Stefan.webm' '1B9230F460A6D8B364AF5218BE300610DC6BBD729BF2C5A4E542737735FD9BC0'
 Get-VoxFixture 'en.webm' 'https://upload.wikimedia.org/wikipedia/commons/1/1b/2013-08-03_President_Obama%27s_Weekly_Address.webm' 'C1546193F4E442BAB18B054A5CD1E1477151D6E20B2C3C4BD08032ABA5C7761D'
 Get-VoxFixture 'astronaut.png' 'https://raw.githubusercontent.com/scikit-image/scikit-image/v0.24.0/skimage/data/astronaut.png' '88431CD9653CCD539741B555FB0A46B61558B301D4110412B5BC28B5E3EA6CB5'
-foreach ($lang in @('de','en')) {
-    $stem = Join-Path $Folder $lang
-    & $FFmpeg -nostdin -loglevel error -y -ss 9 -i "$stem.webm" -t 10 -ar 16000 -ac 1 -c:a pcm_s16le "$stem.wav" -t 10 -an -vf 'fps=25,scale=640:360' -f rawvideo -pix_fmt rgb24 "$stem.rgb"
+function ConvertTo-VoxFixture([string] $Lang, [int] $Start, [string] $Stem) {
+    $source = Join-Path $Folder "$Lang.webm"
+    & $FFmpeg -nostdin -loglevel error -y -ss $Start -i $source -t 10 -ar 16000 -ac 1 -c:a pcm_s16le "$stem.wav" -t 10 -an -vf 'fps=25,scale=640:360' -f rawvideo -pix_fmt rgb24 "$stem.rgb"
     if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath "$stem.rgb").Length -ne 172800000) { throw "Unexpected $lang fixture." }
 }
+foreach ($lang in @('de','en')) {
+    ConvertTo-VoxFixture $lang 9 (Join-Path $Folder $lang)
+}
 Write-Host "Use VOXTRACK_FIXTURES=$Folder for replay tests."
+
+if ($TestCompetition) {
+    if (-not $env:VOXTRACK_MODELS) { throw 'Set VOXTRACK_MODELS before running the extra controls.' }
+    $previous = $env:VOXTRACK_FIXTURES
+    $work = Join-Path ([IO.Path]::GetTempPath()) ('VoxTrack-controls-' + [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $work
+    Push-Location (Join-Path $PSScriptRoot '..')
+    try {
+        $env:VOXTRACK_FIXTURES = $work
+        Copy-Item -LiteralPath (Join-Path $Folder 'astronaut.png') -Destination $work
+        # The slots are named en and de for compatibility with the replay test.
+        # The middle case uses two different excerpts of the English speaker.
+        $cases = @(
+            @{ Left = 20; Right = 4; Source = 'de' },
+            @{ Left = 36; Right = 75; Source = 'en' },
+            @{ Left = 125; Right = 9; Source = 'de' }
+        )
+        foreach ($case in $cases) {
+            Write-Host "Left en $($case.Left) s, right $($case.Source) $($case.Right) s"
+            ConvertTo-VoxFixture 'en' $case.Left (Join-Path $work 'en')
+            ConvertTo-VoxFixture $case.Source $case.Right (Join-Path $work 'de')
+            & cargo.exe test --frozen --release -p engine --features vulkan --test scenes -- only_the_soundtrack --ignored --nocapture --test-threads=1
+            if ($LASTEXITCODE -ne 0) { throw 'Moving distractor control failed.' }
+        }
+    } finally {
+        Pop-Location
+        $env:VOXTRACK_FIXTURES = $previous
+        foreach ($name in @('astronaut.png','en.rgb','en.wav','de.rgb','de.wav')) {
+            [IO.File]::Delete((Join-Path $work $name))
+        }
+        [IO.Directory]::Delete($work, $false)
+    }
+}
