@@ -1,0 +1,17 @@
+[package]
+name = "audio-capture"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+common.workspace = true
+cpal.workspace = true
+crossbeam-queue.workspace = true
+earshot.workspace = true
+hound.workspace = true
+rubato.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
