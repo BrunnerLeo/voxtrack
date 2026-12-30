@@ -2,10 +2,18 @@
 use eframe::egui;
 mod desktop;
 mod kit;
+mod startup;
 
 const LOGO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/voxtrack.png"));
 
 fn main() {
+    #[cfg(all(windows, not(feature = "vulkan"), not(feature = "qa")))]
+    if let Some(code) = startup::companion() {
+        std::process::exit(code);
+    }
+    if let Some(code) = startup::self_check() {
+        std::process::exit(code);
+    }
     if let Err(e) = launch() {
         let message = format!("{e:#}");
         eprintln!("{message}");
@@ -22,6 +30,7 @@ fn main() {
             .set_description(message)
             .set_level(rfd::MessageLevel::Error)
             .show();
+        std::process::exit(1);
     }
 }
 fn launch() -> anyhow::Result<()> {

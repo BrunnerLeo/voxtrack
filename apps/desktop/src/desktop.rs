@@ -242,7 +242,12 @@ impl Desktop {
         let replay = self.qa.as_ref().and_then(|q| q.replay.clone());
         #[cfg(not(feature = "qa"))]
         let replay = None;
-        match Engine::start(self.cfg.clone(), record, replay, self.cache.clone()) {
+        let mut settings = self.cfg.clone();
+        if crate::startup::cpu_safe() {
+            settings.speech = Backend::Cpu;
+            settings.vision = Backend::Cpu;
+        }
+        match Engine::start(settings, record, replay, self.cache.clone()) {
             Ok(run) => self.run = Some(run),
             Err(e) => self.error(e),
         }
