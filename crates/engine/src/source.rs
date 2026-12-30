@@ -191,6 +191,7 @@ impl SpeechQueue<'_> {
             }
             Event::Retrying(error) => {
                 if s.mic_ok || s.message != "Reconnecting microphone" {
+                    s.metrics.microphone_outages += 1;
                     self.shared
                         .warn(format!("Microphone unavailable. Retrying. {error}"));
                 }
@@ -234,6 +235,7 @@ pub(super) fn audio(
             shared.warn(format!(
                 "Audio file write failed. Transcription continues. {e:#}"
             ));
+            shared.monitor.write().metrics.incomplete_wav = true;
             recorder = None;
         }
         {
@@ -318,11 +320,14 @@ mod tests {
         assert_eq!(rx.recv().unwrap().end(), 1600);
         assert!(!shared.monitor.read().voice && !shared.monitor.read().mic_ok);
         assert_eq!(shared.problems.len(), 1);
+        assert_eq!(shared.monitor.read().metrics.microphone_outages, 1);
         q.status(Event::Online {
             rate: 44100,
             channels: 2,
         });
         assert!(shared.monitor.read().mic_ok);
+        q.status(Event::Retrying("another disconnect".into()));
+        assert_eq!(shared.monitor.read().metrics.microphone_outages, 2);
     }
 
     #[test]

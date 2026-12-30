@@ -167,6 +167,12 @@ impl Lab {
         let id = s.session.context("Missing session ID")?;
         let rows = store.load(id)?;
         ensure!(e.new_segments(0) == rows, "Reloaded transcript mismatch");
+        ensure!(
+            store.history()?.iter().any(|entry| entry.id == id
+                && entry.finished
+                && entry.capture == Some(session_store::CaptureReport::default())),
+            "Unexpected or missing capture report"
+        );
         if self.cfg.keep_audio {
             let file = hound::WavReader::open(store.audio_path(id))?;
             ensure!(
@@ -602,7 +608,12 @@ fn failed_autosave_is_interrupted_and_preserves_earlier_lines() -> Result<()> {
     ensure!(result.phase == Phase::Failed && result.message.contains("Autosave failed"));
     let id = result.session.context("Missing interrupted session")?;
     let history = store.history()?;
-    ensure!(history.len() == 1 && history[0].id == id && !history[0].finished);
+    ensure!(
+        history.len() == 1
+            && history[0].id == id
+            && !history[0].finished
+            && history[0].capture.is_none()
+    );
     ensure!(history[0].count == 1 && !history[0].recorded);
     let earlier = store.load(id)?;
     ensure!(earlier.len() == 1 && earlier == engine.new_segments(0));

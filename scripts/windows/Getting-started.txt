@@ -7,7 +7,8 @@ both speech and vision without changing your saved settings.
 1. Open Models. Choose a speech model, then Set up selected kit. Whisper Small
    is the initial multilingual choice. Review the four files and download, or
    use Import folder with the matching files. The Light-ASD file is embedded.
-   After verification no connection is required.
+   After verification no connection is required. Try Small on the Radeon 860M.
+   For CPU-only live work try Tiny first and compare Base on your microphone.
 2. Select your microphone and camera. Start preview only opens the camera.
    For audio-only use, choose No camera. Choose German or English for a known
    language, or use Auto-detect.
@@ -18,6 +19,8 @@ both speech and vision without changing your saved settings.
    speech. Keeping a separate, unencrypted microphone WAV is off by default.
    Search History, click rows to select them, select Set speaker, or double-click
    a line to edit its text. Review speaker labels before relying on them.
+   Check audio in History flags possible gaps. Open the session to see counts.
+   If a transcript falls behind, stop normally and let queued speech finish.
 5. Export saves readable files outside the protected database. Select the local
    storage folder in Settings. Keep it outside cloud sync. Delete transcripts,
    local WAV files, models and enrolled profiles in the app before uninstalling

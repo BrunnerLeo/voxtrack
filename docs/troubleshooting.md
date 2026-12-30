@@ -54,6 +54,8 @@ After preparing the [licensed inputs](../tests/README.md) and verified Small kit
 
 Playback requires a completed session, an existing retained WAV and an available default output device. Playback is disabled during microphone capture. Old recordings can expire independently of text. Editing a line removes stale word timestamps from that line. JSON preserves word details elsewhere.
 
+In **History**, **Check audio** flags a completed session with a microphone outage, an audio timing or loss event, a dropped speech window or an incomplete WAV. Open the session to see counts. An audio timing warning alone does not establish missing words. Repeated connection attempts during one outage count once. Sessions saved before these counts were introduced have no final capture report.
+
 If a session stopped unexpectedly, look in **History** for committed lines. In-progress partial text can be lost. If autosave reports an error, check disk space and permissions before starting another recording. Protected records need their original account or Linux key. **Do not reset or replace a missing key to try to recover existing records.** See [privacy](privacy.md).
 
 ## Build failures

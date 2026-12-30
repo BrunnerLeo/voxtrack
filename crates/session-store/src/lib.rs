@@ -11,6 +11,22 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use time::{OffsetDateTime, UtcOffset};
 
+/// Non-content diagnostics for a completed session. An audio event may be a
+/// timing warning rather than missing samples. Only dropped windows establish
+/// that speech never reached Whisper.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureReport {
+    pub audio_events: u64,
+    pub microphone_outages: u64,
+    pub dropped_windows: u64,
+    pub incomplete_wav: bool,
+}
+impl CaptureReport {
+    pub fn needs_review(self) -> bool {
+        self != Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
     pub id: i64,
@@ -19,6 +35,9 @@ pub struct Session {
     pub count: usize,
     pub recorded: bool,
     pub finished: bool,
+    /// Earlier sessions and interrupted runs do not have a final report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<CaptureReport>,
 }
 impl Session {
     pub fn label(&self) -> String {
@@ -53,7 +72,7 @@ impl Store {
         let tx = conn.transaction()?;
         let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
         ensure!(
-            (0..=2).contains(&version),
+            (0..=3).contains(&version),
             "Session database requires a newer VoxTrack"
         );
         if version < 1 {
@@ -72,6 +91,15 @@ impl Store {
                 "ALTER TABLE sessions ADD COLUMN finished INTEGER NOT NULL DEFAULT 1;
                 CREATE INDEX session_order ON sessions(started DESC);
                 PRAGMA user_version=2;",
+            )?;
+        }
+        if version < 3 {
+            tx.execute_batch(
+                "ALTER TABLE sessions ADD COLUMN audio_events INTEGER;
+                 ALTER TABLE sessions ADD COLUMN microphone_outages INTEGER;
+                 ALTER TABLE sessions ADD COLUMN dropped_windows INTEGER;
+                 ALTER TABLE sessions ADD COLUMN incomplete_wav INTEGER;
+                 PRAGMA user_version=3;",
             )?;
         }
         tx.commit()?;
@@ -161,18 +189,33 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
-    pub fn finish(&self, id: i64, elapsed: Ms) -> Result<()> {
+    pub fn finish(&self, id: i64, elapsed: Ms, report: CaptureReport) -> Result<()> {
+        // Publish the completion flag and capture outcome in one commit.
         ensure!(
             self.conn.execute(
-                "UPDATE sessions SET duration=max(duration,?2),finished=1 WHERE id=?1",
-                params![id, elapsed]
+                "UPDATE sessions SET duration=max(duration,?2),finished=1,
+                 audio_events=?3,microphone_outages=?4,dropped_windows=?5,incomplete_wav=?6
+                 WHERE id=?1 AND finished=0",
+                params![
+                    id,
+                    elapsed,
+                    report.audio_events,
+                    report.microphone_outages,
+                    report.dropped_windows,
+                    report.incomplete_wav
+                ]
             )? == 1,
-            "Unknown session"
+            "Session is missing or already closed"
         );
         Ok(())
     }
     pub fn history(&self) -> Result<Vec<Session>> {
-        let mut stmt=self.conn.prepare("SELECT id,started,duration,recorded,finished,(SELECT COUNT(*) FROM segments WHERE session=s.id) FROM sessions s ORDER BY started DESC,id DESC")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id,started,duration,recorded,finished,
+             (SELECT COUNT(*) FROM segments WHERE session=s.id),
+             audio_events,microphone_outages,dropped_windows,incomplete_wav
+             FROM sessions s ORDER BY started DESC,id DESC",
+        )?;
         let rows = stmt.query_map([], |r| {
             Ok(Session {
                 id: r.get(0)?,
@@ -181,6 +224,16 @@ impl Store {
                 recorded: r.get(3)?,
                 finished: r.get(4)?,
                 count: r.get(5)?,
+                capture: if let Some(audio_events) = r.get(6)? {
+                    Some(CaptureReport {
+                        audio_events,
+                        microphone_outages: r.get(7)?,
+                        dropped_windows: r.get(8)?,
+                        incomplete_wav: r.get(9)?,
+                    })
+                } else {
+                    None
+                },
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -273,13 +326,57 @@ mod tests {
         assert_eq!(s.load(id).unwrap()[0], original);
         s.update(id, &[(0, edit.clone()), (1, edit.clone())])
             .unwrap();
-        s.finish(id, 1020).unwrap();
+        s.finish(id, 1020, CaptureReport::default()).unwrap();
         assert_eq!(s.load(id).unwrap(), vec![edit; 2]);
         assert_eq!(s.history().unwrap()[0].duration_ms, 1020);
         let disk = std::fs::read(d.path().join("sessions.sqlite")).unwrap();
         assert!(!disk.windows(7).any(|s| s == b"Changed"));
         s.remove(id).unwrap();
         assert!(s.load(id).unwrap().is_empty());
+    }
+    #[test]
+    fn old_transcripts_survive_capture_migration_and_reports_survive_restart() {
+        let d = tempfile::tempdir().unwrap();
+        let db = open_database(&d.path().join("sessions.sqlite")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE sessions(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, started INTEGER NOT NULL,
+                duration INTEGER NOT NULL DEFAULT 0,recorded INTEGER NOT NULL DEFAULT 0,
+                finished INTEGER NOT NULL DEFAULT 1);
+             CREATE TABLE segments(
+                session INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                seq INTEGER NOT NULL,payload BLOB NOT NULL,PRIMARY KEY(session,seq)) WITHOUT ROWID;
+             INSERT INTO sessions(id,started,duration) VALUES(7,42,800);
+             PRAGMA user_version=2;",
+        )
+        .unwrap();
+        let old = segment("Test");
+        db.execute(
+            "INSERT INTO segments VALUES (7,0,?1)",
+            [seal(&old, &scope(7, 0)).unwrap()],
+        )
+        .unwrap();
+        drop(db);
+        let store = Store::open(d.path()).unwrap();
+        assert_eq!(store.history().unwrap()[0].capture, None);
+        assert_eq!(store.load(7).unwrap(), [old]);
+        let id = store.start().unwrap();
+        let report = CaptureReport {
+            audio_events: 9,
+            microphone_outages: 2,
+            dropped_windows: 3,
+            incomplete_wav: true,
+        };
+        assert!(report.needs_review());
+        assert!(!CaptureReport::default().needs_review());
+        store.finish(id, 1600, report).unwrap();
+        assert!(store.finish(id, 9000, CaptureReport::default()).is_err());
+        drop(store);
+        let sessions = Store::open(d.path()).unwrap().history().unwrap();
+        assert!(sessions[0].finished);
+        assert_eq!(sessions[0].duration_ms, 1600);
+        assert_eq!(sessions[0].capture, Some(report));
+        assert_eq!(sessions[1].capture, None);
     }
     #[test]
     fn retention_removes_only_managed_audio() {
@@ -291,7 +388,7 @@ mod tests {
         std::fs::write(&p, b"fixture").unwrap();
         std::fs::write(&unrelated, b"keep").unwrap();
         s.mark_recorded(id).unwrap();
-        s.finish(id, 500).unwrap();
+        s.finish(id, 500, CaptureReport::default()).unwrap();
         s.conn.execute("UPDATE sessions SET started=1", []).unwrap();
         assert_eq!(s.prune_recordings(0).unwrap(), 0);
         assert_eq!(s.prune_recordings(30).unwrap(), 1);

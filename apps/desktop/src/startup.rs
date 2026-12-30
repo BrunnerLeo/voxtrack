@@ -217,10 +217,10 @@ fn verify_pipeline(kit: &Path, stem: &Path) -> Result<serde_json::Value> {
         "Autosave validation failed"
     );
     ensure!(
-        store
-            .history()?
-            .iter()
-            .any(|entry| entry.id == id && entry.finished && !entry.recorded),
+        store.history()?.iter().any(|entry| entry.id == id
+            && entry.finished
+            && !entry.recorded
+            && entry.capture == Some(session_store::CaptureReport::default())),
         "Session did not finalize"
     );
     ensure!(

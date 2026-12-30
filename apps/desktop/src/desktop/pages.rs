@@ -1019,6 +1019,13 @@ impl Desktop {
                             p.orange,
                             "Interrupted",
                         );
+                    } else if s.capture.is_some_and(|report| report.needs_review()) {
+                        pill(
+                            ui,
+                            rect(r.right() - 337., y - 12., 87., 24.),
+                            p.orange,
+                            "Check audio",
+                        );
                     }
                     icon(ui, pos2(r.right() - 86., y), ic::CARET_RIGHT, 18., p.dim);
                     if !live
@@ -1047,12 +1054,29 @@ impl Desktop {
             .as_ref()
             .map(Session::label)
             .unwrap_or_default();
-        let body = self.heading(
-            ui,
-            area,
-            &s,
-            "Select rows to change speakers. Double-click a segment to edit its text.",
-        );
+        let note = match self.review.session.as_ref() {
+            Some(info) if !info.finished => {
+                "Interrupted session. Check the last saved line before sharing.".to_string()
+            }
+            Some(info)
+                if let Some(report) = info.capture
+                    && report.needs_review() =>
+            {
+                format!(
+                    "Check for gaps   ·   {} mic outages   ·   {} audio events   ·   {} lost speech windows{}",
+                    report.microphone_outages,
+                    report.audio_events,
+                    report.dropped_windows,
+                    if report.incomplete_wav {
+                        "   ·   Incomplete WAV"
+                    } else {
+                        ""
+                    },
+                )
+            }
+            _ => "Select rows to change speakers. Double-click a segment to edit its text.".into(),
+        };
+        let body = self.heading(ui, area, &s, &note);
         if button(
             ui,
             self.theme,

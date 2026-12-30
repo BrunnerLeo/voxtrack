@@ -178,6 +178,10 @@ mod tests {
             count: 1,
             recorded: false,
             finished: true,
+            capture: Some(crate::CaptureReport {
+                microphone_outages: 1,
+                ..Default::default()
+            }),
         };
         let segments = [Segment {
             start: 1020,
@@ -201,6 +205,7 @@ mod tests {
                 Format::Json => {
                     let v: serde_json::Value = serde_json::from_str(&s).unwrap();
                     assert_eq!(v["segments"][0]["end"], 4056);
+                    assert_eq!(v["session"]["capture"]["microphone_outages"], 1);
                 }
                 Format::Csv => {
                     let row = csv::Reader::from_reader(s.as_bytes())

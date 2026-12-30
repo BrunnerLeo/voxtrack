@@ -18,11 +18,11 @@ The default Windows folder is `%LOCALAPPDATA%\VoxTrack\data`. On Linux the defau
 | --- | --- | --- |
 | `settings.json` | Device choices, storage path, language, inference and retention preferences | Plaintext, no enrollment vectors or transcript text |
 | `participants.sqlite` | Local profile ID and consent timestamp, plus protected name, status and SFace samples | Each profile payload is encrypted |
-| `sessions.sqlite` | Session ID, times, duration, completion and recording flags, segment order, plus protected speaker labels, transcript and word details | Each segment payload is encrypted |
+| `sessions.sqlite` | Session ID, times, duration, completion and recording flags, capture issue counts, segment order, plus protected speaker labels, transcript and word details | Each segment payload is encrypted |
 | `recordings/session-<id>.wav` | Optional microphone audio | Plaintext |
 | `models/` | User-selected model files, temporary files during import | SHA-256 verified, no personal data expected |
 | `.voxtrack.lock` | Empty lock file to guard against two desktop writers | May remain after exit. The OS releases the lock |
-| Chosen export location | TXT, Markdown, JSON, CSV, SRT or WebVTT | Plaintext, including speaker names. JSON and CSV may also expose local identity numbers |
+| Chosen export location | TXT, Markdown, JSON, CSV, SRT or WebVTT | Plaintext, including speaker names. JSON and CSV may also expose local identity numbers. JSON includes available capture diagnostics |
 
 Neither the full SQLite files nor their metadata are encrypted as a whole. Store them in a private local folder, restrict other users' access and use disk encryption. Avoid cloud-sync and shared folders. System paging, crash dumps, backups, screen capture, clipboard history and software with access to the signed-in user can expose data. Keep diagnostics and test output private. The test-only desktop QA mode saves screenshots and isolated sample data under an explicit test folder.
 

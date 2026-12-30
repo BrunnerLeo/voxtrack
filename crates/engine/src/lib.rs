@@ -63,6 +63,8 @@ pub struct Metrics {
     pub dropped_video: u64,
     pub dropped_audio: u64,
     pub dropped_windows: u64,
+    pub microphone_outages: u64,
+    pub incomplete_wav: bool,
     pub rtf: f32,
     pub engine: String,
     pub speech_adapter: Option<String>,
@@ -621,7 +623,18 @@ fn supervise(
     // committed duration and all earlier encrypted rows remain recoverable.
     result?;
     if let Some(id) = id {
-        store.finish(id, elapsed).context("Finalize session")?;
+        let report = {
+            let s = shared.monitor.read();
+            session_store::CaptureReport {
+                audio_events: s.metrics.dropped_audio,
+                microphone_outages: s.metrics.microphone_outages,
+                dropped_windows: s.metrics.dropped_windows,
+                incomplete_wav: s.metrics.incomplete_wav,
+            }
+        };
+        store
+            .finish(id, elapsed, report)
+            .context("Finalize session")?;
     }
     Ok(())
 }

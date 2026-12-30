@@ -132,7 +132,14 @@ fn main() -> Result<()> {
     }
     ensure!(s.phase == Phase::Stopped, "{}", s.message);
     let session = s.session.context("Missing session")?;
-    let persisted = Store::open(&cfg.storage)?.load(session)?;
+    let store = Store::open(&cfg.storage)?;
+    let persisted = store.load(session)?;
+    ensure!(
+        store.history()?.first().is_some_and(|s| s.id == session
+            && s.finished
+            && s.capture == Some(session_store::CaptureReport::default())),
+        "Incomplete capture report"
+    );
     let rows = e.new_segments(0);
     ensure!(rows == persisted, "Autosave mismatch");
     let known = rows.iter().filter(|x| x.speaker.track.is_some()).count();

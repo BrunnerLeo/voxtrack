@@ -220,3 +220,9 @@
 
 - Added an opt-in gallery workflow to the native QA build. It requires the replay inputs, uses an isolated folder and keeps the production app free of event injection. A QA run without a replay refuses to start capture.
 - The compact native test passed with the licensed fixture. It checked the unchecked initial state, reset of consent after a name edit, a four-sample enrollment, a rename, disable and re-enable, recognition in a fresh preview, four additional samples and permanent deletion. It reopened the gallery and found no remaining profile. Only the original recording created a transcript. Clippy passed.
+
+## Durable capture diagnostics
+
+- Session schema 3 saves audio events, microphone outages, dropped speech windows and an incomplete WAV flag in the same commit as the completion state. History marks affected sessions for review and JSON includes the available report. An older or interrupted session has no fabricated counts. An audio event may be a timing issue without missing words.
+- The migration test reopened an older protected row, preserved the transcript and verified a new capture report after restart. A second finalization cannot overwrite the report. The retry test checks that repeated attempts during one outage count once. All 75 active tests passed with release Clippy. A separate 60-second baseline replay passed the new report check with 120 saved words.
+- The installer and licensed scene checkers now explicitly require the completed report. Their updated assertions remain to be exercised in the final build.
