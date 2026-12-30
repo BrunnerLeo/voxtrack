@@ -22,3 +22,9 @@
 - Catalog pins all five Q5 speech models plus YuNet, SFace and a bundled MIT-licensed Light-ASD conversion. Installations use HTTPS or local import, cancellation, SHA-256 validation and atomic replacement. Two integrity tests passed, including corruption and cancellation.
 - The standalone exporter validated four batch-one PyTorch vs ONNX CPU comparisons at maximum absolute difference 2.61e-8. Replaced an unexportable rank-4 MaxPool3d with its equal MaxPool2d operation in the export copy only. These are numerical parity tests, not speaker accuracy measurements.
 - The ORT wrapper requests API 24 and disables telemetry. DirectML execution, detection, matching and synchronization still require fixture evaluation.
+
+## Camera
+
+- Windows MediaCapture selects color sources, negotiates format and reads the latest BGRA frame into recycled RGB buffers. Added a Linux V4L2 path, untested on hardware.
+- Two unit tests passed. Seven-second, consented, discard-only check on the integrated camera and AMD array returned 192 frames at 1280×720, 30.10 FPS (55 ms max measured age), 48 kHz four-channel input, 410 output audio frames at 16 kHz, no timestamp gaps and one drop/xrun notification. No recording or face inference on live devices.
+- Sustained preview, concurrent inference, unplug/replug and other cameras remain unmeasured.
