@@ -34,3 +34,8 @@
 - Detector letterboxes RGB input at 640 px, decodes all three YuNet strides, performs NMS and projects tracks across skipped inference frames. Reacquisition and crossings flag uncertain tracks.
 - Three unit tests passed. A public-domain NASA image produced one detection with a 0.9435 score on CPU and DirectML. Single-image timings were measured under background load, so clean benchmark runs are still required.
 - Remaining work includes the active speaker timeline, profile storage, session pipeline, desktop and packaging.
+
+## Face embeddings
+
+- SFace produced a normalized 128-value embedding from the same licensed image on both providers (cosine agreement rounded to 1.00000). No image or biometric sample is included in source or logs.
+- Three unit tests passed for alignment, temporal consensus, low-confidence rejection and ambiguous matches. Tune the conservative threshold for the actual environment. A one-image backend comparison does not establish a false-match rate.

@@ -1,0 +1,17 @@
+[package]
+name = "face-recognition"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+common.workspace = true
+anyhow.workspace = true
+inference.workspace = true
+face-tracking.workspace = true
+video-capture.workspace = true
+serde.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+image.workspace = true
