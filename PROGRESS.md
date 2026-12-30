@@ -210,3 +210,8 @@
 
 - The status bar distinguishes a normal queued job from sustained delays and lost final windows. The performance dialog reports merged jobs and suggests what to do if transcription falls behind. CPU-safe mode labels both overrides in Settings and preserves the user's normal preferences.
 - Clippy and 74 active tests passed. Compact and full Vulkan desktop QA averaged 119.99 repaints/s with p95 intervals below 9 ms. CPU-safe QA replayed 20 seconds, showed the queue warning, reopened all 16 lines and completed batch correction and export navigation. The UI kept repainting while the worker was saving final speech.
+
+## User and developer guides
+
+- Added the Windows quick start, local kit workflow, consent and editing instructions, offline packaging, build environment, dependency notes, privacy and storage details, troubleshooting, and an architecture guide. The two UI images show empty Studio and model selection with no participant data.
+- Checked all 63 relative Markdown links and anchors. CPU-only guidance now recommends starting with Tiny based on the replay results. The Linux native path and unattended hardware recovery still need testing on appropriate systems.

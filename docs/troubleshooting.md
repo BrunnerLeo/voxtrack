@@ -1,0 +1,63 @@
+# Troubleshooting
+
+## Before a meeting
+
+Install the model kit, disconnect the network if required and check **Studio → Start preview** with permission. The preview has no microphone or saved session. Use a short consented test recording to check language, audio level, speaker labels and **Performance**. Stop and reopen that session in **History**. Delete it if it is no longer needed.
+
+## Startup and models
+
+| Symptom | What to check |
+| --- | --- |
+| The app cannot start or Windows reports a missing DLL | Extract the whole ZIP again or repair the MSI installation. Keep the two executables, C++ runtime DLLs, DirectML and ONNX Runtime together. Run `VoxTrack.exe`. |
+| A GPU driver fails during launch or inference | Use the Start menu CPU safe mode or `VoxTrack.exe --cpu-safe`. Save work before updating display drivers. CPU-safe mode forces both inference providers to CPU and still needs a working display driver for the UI. |
+| **Open local storage** appears | Close any other VoxTrack window using the folder. Reconnect removable storage and check write permissions, then use **Try again**. An unused lock file is harmless. Do not remove live database or journal files. **Choose folder** switches to a different local store and leaves the original files in place. |
+| Setup cannot reach the model host | Move the [exact files](setup.md#install-the-models) from a connected computer and use **Import folder**. Do not turn off TLS checks. Keep enough free space for both the existing model and its incoming replacement. |
+| A model looks installed but fails verification | The list initially checks presence and size. The worker checks the full SHA-256 before use. Remove the affected model and import or download its catalog version again. Use the filenames in the model table for a folder import. |
+| No face boxes or speaker scores | Verify YuNet and Light-ASD are installed. Restore the packaged ONNX DLLs. A missing vision model permits reduced functionality. SFace is needed only for enrollment and matching. |
+
+### Non-capturing Windows check
+
+Run in PowerShell from the folder containing the two packaged executables. Each invocation needs a fresh JSON destination. The check runs the bundled audiovisual model on zero audio and constant pixels in a temporary directory. It does not open a camera, microphone, user database or network connection.
+
+```powershell
+$out = Join-Path $env:TEMP ("voxtrack-" + [guid]::NewGuid().ToString('N') + ".json")
+$app = Start-Process -FilePath .\VoxTrack.exe -ArgumentList ('--self-check "{0}"' -f $out) -WindowStyle Hidden -Wait -PassThru
+if ($app.ExitCode -ne 0) { throw "Self-check failed with code $($app.ExitCode)" }
+Get-Content -LiteralPath $out
+```
+
+A successful report includes the build, architecture, Vulkan device list, ONNX provider and 25 finite probabilities counted under `light_asd_scores`. Repeat with `--cpu-safe --self-check` and a new filename to isolate acceleration. This check enumerates speech hardware. Start an actual test session to validate the selected Whisper weights. A developer shell may override the runtime through `ORT_DYLIB_PATH`. Use a fresh shell for the installed build.
+
+### Full packaged replay for maintainers
+
+After preparing the [licensed inputs](../tests/README.md) and verified Small kit, append `--verify-pipeline "MODEL_FOLDER" "FIXTURE_STEM"` to the self-check arguments. Supply a stem such as `C:\local\test media\en` without an extension. Both the ten-second `.wav` and `.rgb` files must be present. The extended check imports the kit into a temporary directory, runs the normal workers, reloads the committed transcript and reports aggregate timings and counts. Automatic identity recognition and microphone retention stay off. On a normal exit the temporary directory is removed. No transcript text is included in the diagnostic file.
+
+## Audio and camera
+
+- **No microphone level.** Choose the correct input and check Windows desktop microphone permission and the hardware mute switch. Some Bluetooth devices switch profiles when the microphone opens. For a known source, select the device explicitly. The default may follow an OS device change.
+- **Disconnected input.** The app retries the selected source. Restore the microphone or camera, or stop and start with a different device. Missing audio cannot be recovered. The retained WAV uses silence to align any gap before the next received sample. Reconnecting the camera cancels enrollment and temporary labels for interrupted tracks.
+- **Camera blocked or slow.** Check the ThinkPad shutter, camera permission and other apps using the camera. Use a color camera. Try 1280 × 720 at 30 FPS, then 640 × 480. Device negotiation may change the requested mode. You can continue audio-only with **No camera**.
+- **Camera preview without active speaker scores.** Preview alone has no audio. Start a session with consent. Allow at least a second of synchronized face crops and speech. Severe darkness, a covered mouth, motion, audio delay or multiple overlapping voices can keep the result uncertain.
+- **Missing or incorrect names.** Make sure global recognition and the profile are enabled. Face the lens in good light. Add samples from a second angle with renewed consent. A higher threshold is more conservative. If profiles look too similar, a match can be withheld even above threshold. Use **Keep unnamed** or an explicit label. Correct saved lines separately with **Set speaker**.
+- **Off-camera or Unknown.** The classifier needs a clear advantage for a visible face before assigning speech. Off-camera is an inference from speech and a usable view. A recording of someone on a screen, audio from speakers or a missed face can confuse this test. Unknown is also expected for audio-only sessions.
+
+## Slow transcription
+
+**Transcript catching up** means speech is waiting for the decoder. Stop normally and let VoxTrack finish the queue. **Speech window lost** means some speech could not be processed. Review the saved lines for gaps. The **Performance** panel shows the current and peak queue, the number of overlapping jobs merged to catch up and separate counts for dropped audio, video and speech.
+
+1. Inspect **Performance**. The first partial and first final include the wait for speech after capture starts. Window lag runs from the last sample in a window to the worker’s update. Saved word lag includes waiting for context, inference and autosave. The p50 and p95 figures are upper bounds for the median and 95th percentile in 100 ms bins. They use the maximum for events over 30 s. The real-time factor compares the most recent decode with that window’s duration. Repeated partials and overlap add work.
+2. Watch queue depth over several turns. A persistent increase means useful work is falling behind. The app sheds preview and inference work first. Dropped audio or a full speech queue means content could be missing. Review any retained audio before relying on the transcript.
+3. Pick **Tiny** for live use on CPU. Compare Base if the queue stays short. On the test machine Small on CPU took 23 seconds after stopping to save the last words of one ten-second clip. Try **Balanced** with Vulkan on the Radeon 860M. Lower face detection and active speaker frequencies before giving up the camera. If GPU contention increases, compare CPU vision with Vulkan speech. Close other compute-intensive tasks.
+4. For short or mixed-language turns, first try the known language. A longer context or a larger speech model can improve results at the cost of latency. Consult the [benchmark report](../benchmarks/README.md) for measurements and test limitations.
+
+## Playback, editing and storage
+
+Playback requires a completed session, an existing retained WAV and an available default output device. Playback is disabled during microphone capture. Old recordings can expire independently of text. Editing a line removes stale word timestamps from that line. JSON preserves word details elsewhere.
+
+If a session stopped unexpectedly, look in **History** for committed lines. In-progress partial text can be lost. If autosave reports an error, check disk space and permissions before starting another recording. Protected records need their original account or Linux key. **Do not reset or replace a missing key to try to recover existing records.** See [privacy](privacy.md).
+
+## Build failures
+
+Use [PowerShell 7 and the documented toolchain](setup.md#build-from-source-on-windows). Dot-source `scripts/env.ps1` in the same shell as Cargo. A short `-TargetDir` helps MSVC and Ninja avoid long-file-name errors. If `--frozen` reports a missing crate, run the bootstrap fetch once with connectivity. The first Vulkan build compiles many shaders. Leave CPU and memory headroom. The checked-in CMake helper guards a duplicated shader include in Cargo’s temporary build tree. Do not patch the global Cargo registry.
+
+For a reproducible report, include the app version, provider names, model ID, mode, device types, queue counts and non-sensitive errors. Omit participant names, recordings, transcripts, screenshots of meetings, database files and secrets.

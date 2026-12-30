@@ -1,0 +1,85 @@
+# VoxTrack architecture
+
+## One clock per session
+
+The native [desktop](../apps/desktop/src/desktop.rs) controls an [engine](../crates/engine/src/lib.rs) for either camera-only preview or a recording. The supervisor verifies the selected weights, initializes the workers and warms Whisper before starting the capture clock. Every observation carries integer milliseconds relative to the same monotonic `Instant`. The database also records the calendar time of a session. Wall-clock changes cannot reorder speech and video within it.
+
+```mermaid
+flowchart LR
+  A[Microphone] --> B[Packet ring]
+  B --> C[Resample and detect speech]
+  C --> D[Whisper windows]
+  D --> E[Stable words]
+  C --> F[Audio history]
+  G[Camera] --> H[Latest frame]
+  H --> I[YuNet and tracker]
+  I --> J[Time-stamped face crops]
+  J --> K[Light-ASD]
+  F --> K
+  I --> L[SFace on request]
+  L <--> P[(Local profiles)]
+  K --> M[Speaker evidence by time]
+  L --> M
+  E --> N[Word attribution]
+  M --> N
+  N --> O[(Session store)]
+  O --> U[Review and export]
+  H --> V[Live preview]
+```
+
+When a model fails to load, a recording requires usable speech inference. A missing detector leaves the preview available. Missing SFace disables enrollment and matching. Missing Light-ASD leaves attribution unknown. The [replay source](../crates/engine/src/source.rs) used by tests supplies explicit WAV and RGB data to the same workers. It has no path back to a live device.
+
+## Capture and backpressure
+
+| Boundary | Capacity and policy |
+| --- | --- |
+| [CPAL callback](../crates/audio-capture/src/lib.rs) → DSP | 256 preallocated packets of up to 512 mono samples. The callback downmixes on the stack, timestamps and pushes. A full ring replaces the oldest packet and counts a loss. |
+| DSP → partial recognition | One replaceable window. Final work takes priority. Stale partials are discarded. |
+| DSP → final recognition | Twelve windows in FIFO order. An overflow reports lost speech and increments a counter. The capture callback never waits for the decoder. |
+| [Camera](../crates/video-capture/src) → tracking | One latest frame. The UI shares frame storage through `Arc`. Deliberate detection cadence is separate from overwriting an unconsumed frame. |
+| Tracking → active speaker | One replaceable job with references to recent grayscale crops. The visual skip counter includes replaced frames and jobs. |
+| Audio → active speaker | 384 × 16 ms frames. Device gaps invalidate discontinuous context. |
+| AV scores → attribution | A rolling three-minute timeline at 40 ms resolution. Old speech with no remaining evidence stays unknown. |
+
+Windows camera input uses MediaCapture and a real-time MediaFrameReader. The capture worker checks pitch and buffer bounds, converts BGRA to RGB and recycles frame buffers. System-relative timestamps are compared with the performance counter when available. Arrival time is the fallback. Linux uses nokhwa and frame receipt time. The Windows worker retries an unavailable camera. Device disconnects and detector failures invalidate temporary labels and cancel unfinished enrollment. Detector errors can leave the preview running. Visual jobs check the last successful detection time to avoid treating stale or missing video as an empty room.
+
+CPAL supplies callback and capture timestamps. Sample position advances the audio clock between anchors. Large deviations or lost packets drain the FFT tail and start a fresh resampler. Rubato converts input to mono 16 kHz. Earshot scores 256-sample frames. A shared energy gate discards near-digital silence. Disk writes for the optional WAV happen outside the callback. A retry flushes the current utterance, and the recorder can pad gaps with silence.
+
+## Recognition and timing
+
+[Whisper](../crates/transcription/src/lib.rs) uses one state per active model and worker. The desktop can reuse a warm model across recordings with the same path and provider preference. The manager verifies the catalog hash before use. Selected speech and vision devices are independent. The Radeon 860M is preferred in both lists if present. Vulkan IDs and DirectML DXGI IDs need not match. The [ONNX layer](../crates/inference/src/lib.rs) shares one process environment and gives each model a session. A returned accelerator error can reopen the model on CPU and retry the input. A native driver crash can still terminate a process.
+
+[Windowing](../crates/transcription/src/window.rs) uses detected speech, a short preroll and a pause deadline. Hard boundaries preserve overlap only while speech continues. These limits apply before model compute, scheduling and storage delays.
+
+| Mode | First limit | Later limit | Overlap | Partial cadence | Pause |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Low latency | 2.320 s | 4.912 s | 2.320 s | 0.880 s | 0.368 s |
+| Balanced | 2.912 s | 6.752 s | 2.912 s | 1.088 s | 0.496 s |
+| Higher accuracy | 10.240 s | 12.800 s | 3.200 s | 1.488 s | 0.688 s |
+
+The decoder joins UTF-8 token pieces, estimates word boundaries from token times and limits the intervals to the supplied audio. The stitcher matches a time-compatible suffix inside the next overlap. Up to three unfinished words near a hard cut remain tentative until the next decode or stop. Later partials leave saved lines unchanged. Timing is approximate, particularly around overlapping voices, compound words and punctuation.
+
+Partial hypotheses use a shorter encoder context. All final decodes keep full context. Higher accuracy requests a four-candidate beam on finals. Under pressure the engine temporarily skips partials, reduces visual cadence and can fall back to greedy decoding. Queued finals can be joined up to 24 seconds when the earlier window continues and all overlapping samples match exactly. A gap or a pause prevents this merge. A single real-time factor compares model duration to window duration. The benchmark also measures actual capture-to-commit lag across words, counting the time spent waiting for context, inference and autosave.
+
+## Visual evidence and identity
+
+[YuNet](../crates/face-tracking/src/yunet.rs) uses a 640-pixel square input independent of preview resolution. Non-maximum suppression keeps up to 24 candidates. The [tracker](../crates/face-tracking/src/lib.rs) scores box overlap, position, size, velocity and age. It projects intermediate crops for up to 180 ms and retains geometric IDs for short gaps up to 1.4 s. A missed detection, ambiguous crossing or long delay can invalidate an identity even if the geometric ID survives.
+
+[Light-ASD](../crates/active-speaker/src/lib.rs) uses two time-aligned inputs.
+
+- Audio uses 16,240 mono samples, with 15 ms of extra context for the last analysis frame. The MFCC input is 100 frames of 13 coefficients at a 10 ms hop.
+- Each subject supplies 25 grayscale crops of 112 × 112 pixels at 40 ms intervals. Too few observations, stale crops or gaps can prevent a confident attribution. A usable-view check screens out very dark or overexposed images.
+
+Inference produces 25 probabilities per evaluated face. Five-frame smoothing, a speech gate and a minimum five-frame run suppress isolated peaks. Multiple tracks can be active concurrently. The UI displays smoothed recent scores and expires old evidence. These model scores and decision rules have no person-level probability calibration.
+
+The [synchronizer](../crates/synchronization/src/lib.rs) prefers complete observations near the middle of overlapping model contexts. It integrates scores over each word, including a small margin. At least three voiced observations are needed. If a third or more contain simultaneous activity, the word stays **Unknown**. A visible speaker needs a mean score of at least 0.70, a lead of 0.16 and consistent evidence. **Off-camera** requires at least four complete low-score observations covering 80% of voiced evidence. Missing video defaults to **Unknown**. There is no separate voice-diarization model. Off-camera speech cannot be linked across turns by voice.
+
+[SFace](../crates/face-recognition/src/lib.rs) aligns five landmarks and generates a normalized 128-value vector. Enrollment checks image quality, explicit consent and agreement between four samples. Optional matching compares the mean of the two best samples per enabled profile, requires a configurable threshold (initially 0.52), a margin of 0.07 and two consistent matches. Conflicting automatic claims for the same profile are withheld. A single manual assignment takes precedence. An overlapping model window cannot apply a name to earlier observations. A recognized track and a confidently attributed word are separate decisions.
+
+## Storage and shutdown
+
+The desktop takes an exclusive file lock on its selected data folder. Tokio workers handle tasks such as device enumeration, model installation and loading history. History results are scoped to a request and session. The capture workers have dedicated OS threads. The transcript UI receives appended segments and the latest monitor snapshot. The application stores committed lines even when audio recording is off.
+
+A stop request switches the engine to finishing, drains captured samples, flushes pending text, joins workers and finalizes the session. A returned worker error signals the group to stop. If a process terminates abruptly, previously committed rows may be available in History. Profile deletion does not change saved speaker labels. See [privacy](privacy.md) for what is protected and [troubleshooting](troubleshooting.md) for recovery.
+
+See the [tests](../tests/README.md) for fixture sources, [measurements](../benchmarks/README.md) for empirical limitations and [Light-ASD exporter](../tools/light-asd/README.md) for graph reproduction.
