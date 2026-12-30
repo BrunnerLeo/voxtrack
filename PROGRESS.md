@@ -276,3 +276,8 @@
 - The clean 8ce7800 checkout completed the full German and US English FLEURS test splits once using Small Q5 in Balanced mode with automatic language selection and Radeon Vulkan. There were 1,509 recordings, 33,282 reference words and 4.93 hours of read speech. No clips were skipped or empty. No final word had an invalid duration.
 - The [full test results](benchmarks/README.md#full-held-out-test-split) were 3,393 edits in 18,711 German words (18.13%) and 1,403 in 14,571 US English words (9.63%). The pooled rate was 14.41%. The German result was worse than the earlier development sample. The test data is excluded from further tuning.
 - The scorer checks final words independently of the camera and real-time pacing. The results cannot measure crosstalk or meeting speaker accuracy. Comparative testing of the desktop’s existing detection-rate settings and the two-person run are next.
+
+## Detection rate measurement
+
+- The replay example now honors an optional detection frequency and reports the requested value. The [comparison procedure](tests/README.md#face-detection-rate-comparison) keeps the desktop defaults, production scheduler, fallback thresholds and user settings unchanged.
+- The example compiled from an empty target with the locked offline toolchain. Formatting, release Clippy and the two example tests passed. A 31 Hz setting was rejected before model setup. A requested 15 Hz delivered 13.71 Hz on a ten-second German pilot, with 625 audio blocks, 250 camera frames and 20 saved words. Repeated trials under load are next.

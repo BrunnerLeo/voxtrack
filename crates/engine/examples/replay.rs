@@ -57,6 +57,16 @@ fn main() -> Result<()> {
         quality,
         ..Default::default()
     };
+    // Compare the same control exposed in Settings without editing the
+    // application's configuration or changing the default for other runs.
+    if let Some(hz) = std::env::var_os("VOXTRACK_TEST_DETECTION_HZ") {
+        cfg.detection_hz = hz
+            .to_str()
+            .context("Invalid test detection rate")?
+            .parse()
+            .context("Set VOXTRACK_TEST_DETECTION_HZ to an integer")?;
+    }
+    cfg.validate()?;
     for (flag, value) in [
         ("--speech", std::env::var("VOXTRACK_TEST_SPEECH")),
         ("--vision", std::env::var("VOXTRACK_TEST_VISION")),
@@ -193,6 +203,7 @@ fn main() -> Result<()> {
         "max_speaker_probability": peaks,
         "mean_camera_fps": avg(&fps),
         "mean_tracking_fps": avg(&tracking),
+        "requested_detection_hz": cfg.detection_hz,
         "mean_cpu_pct": avg(&cpu),
         "max_ram_mib": max_ram,
         "peak_depth": m.peak_depth,

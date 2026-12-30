@@ -71,6 +71,31 @@ For two hours of continuous real-time load, use `-Repeats 120`. Each minute must
 
 The runner requires observations on both sides, at least one correct label on each side, complete word accounting, complete capture and normal shutdown. Inspect all outcomes, including errors. A completed load test alone cannot establish attribution accuracy. Repeated inputs are correlated. Independent speakers, interruptions and listener movement would change the task.
 
+## Face detection rate comparison
+
+The `replay` example accepts `VOXTRACK_TEST_DETECTION_HZ` to exercise **Settings → Face detection frequency**. It uses the engine's settings validation and reports `requested_detection_hz` alongside `mean_tracking_fps`. This variable affects the example only. It never writes application preferences. With the variable unset, the example uses the desktop default of 12 Hz.
+
+After preparing the [two-person fixture](#repeated-two-person-session), run four two-minute sessions per input. The order balances which rate goes first. Each run starts a new process and uses the existing 8 Hz reduction under speech pressure.
+
+```powershell
+cargo build --frozen --release -p engine --example replay --features vulkan
+$previous = $env:VOXTRACK_TEST_DETECTION_HZ
+try {
+    foreach ($suite in 'Endurance','Meeting') {
+        $mode = if ($suite -eq 'Meeting') { 'fast' } else { 'balanced' }
+        $count = if ($suite -eq 'Meeting') { 2 } else { 12 }
+        foreach ($hz in 12,15,15,12) {
+            $env:VOXTRACK_TEST_DETECTION_HZ = [string]$hz
+            .\benchmarks\run.ps1 -SkipBuild -Suite $suite -Vision gpu -Mode $mode -Repeats $count
+        }
+    }
+} finally {
+    $env:VOXTRACK_TEST_DETECTION_HZ = $previous
+}
+```
+
+Report detection calls per second, audio events, lost speech windows, replaced visual work, queue depth, tail word lag and shutdown time together. The requested rate can exceed the completed rate.
+
 ## Speech accuracy controls
 
 The [synthetic prompts](synthetic-speech.ps1) are original sentences. This optional helper sends them to Windows SAPI voices Hedda and Zira using a file stream. It writes 16 kHz PCM and reference text only to the selected test directory. `streaming` replays the WAV through the audio-only engine in real time, checks for lost speech windows and overlapping lines, then scores the final words. Set `VOXTRACK_REFERENCE_FIXED` to use the prompt language. Leave it unset for automatic detection.
