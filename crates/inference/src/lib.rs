@@ -44,11 +44,45 @@ pub fn environment() -> Result<Environment> {
     Ok(env)
 }
 
+/// DirectML device IDs use IDXGIFactory::EnumAdapters order, independently of Vulkan.
+#[cfg(windows)]
+fn directml_adapter() -> (i32, Option<String>) {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory, IDXGIFactory};
+    let mut names = Vec::new();
+    // SAFETY: all DXGI COM objects remain on this thread. The bindings own
+    // references to the factory and each adapter and release them on drop.
+    unsafe {
+        if let Ok(factory) = CreateDXGIFactory::<IDXGIFactory>() {
+            while let Ok(adapter) = factory.EnumAdapters(names.len() as u32) {
+                let name = adapter
+                    .GetDesc()
+                    .map(|d| {
+                        let end = d
+                            .Description
+                            .iter()
+                            .position(|c| *c == 0)
+                            .unwrap_or(d.Description.len());
+                        String::from_utf16_lossy(&d.Description[..end])
+                    })
+                    .unwrap_or_default();
+                names.push(name);
+            }
+        }
+    }
+    let id = common::preferred_adapter(&names).unwrap_or(0);
+    (id as i32, names.get(id).cloned().filter(|s| !s.is_empty()))
+}
+#[cfg(not(windows))]
+fn directml_adapter() -> (i32, Option<String>) {
+    (0, None)
+}
+
 pub struct Model {
     env: Environment,
     path: PathBuf,
     session: Session,
     provider: Backend,
+    adapter: Option<String>,
 }
 impl Model {
     pub fn load(env: &Environment, path: &Path, preference: Backend) -> Result<Self> {
@@ -75,10 +109,11 @@ impl Model {
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .with_log_level(LogLevel::Error)
             .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let (index, adapter) = if dml { directml_adapter() } else { (0, None) };
         if dml {
             builder = builder
                 .with_execution_providers([ort::ep::DirectML::default()
-                    .with_device_id(0)
+                    .with_device_id(index)
                     .build()
                     .error_on_failure()])
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -88,12 +123,16 @@ impl Model {
             env: env.clone(),
             path: path.to_owned(),
             session,
+            adapter,
             provider: if dml {
                 Backend::Accelerated
             } else {
                 Backend::Cpu
             },
         })
+    }
+    pub fn adapter(&self) -> Option<&str> {
+        self.adapter.as_deref()
     }
     pub fn provider(&self) -> Backend {
         self.provider

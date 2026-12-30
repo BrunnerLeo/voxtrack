@@ -21,6 +21,9 @@ impl Detector {
             bgr: vec![0.; PLANE * 3],
         })
     }
+    pub fn adapter(&self) -> Option<&str> {
+        self.model.adapter()
+    }
     pub fn label(&self) -> &'static str {
         self.model.label()
     }

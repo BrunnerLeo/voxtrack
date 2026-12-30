@@ -136,3 +136,9 @@
 - The opt-in FLEURS evaluator verifies CC BY 4.0 sources, then scores final words from real development or test utterances. No predictions or source text are written to logs. Development and held-out test splits are kept separate.
 - A systematic 32-row sample per development language produced 186 edits in 634 German words (29.3%) and 177 in 753 US English words (23.5%) with Small Q5 Vulkan, balanced windowing and automatic language. Five word intervals collapsed to zero at a clip limit. These preliminary results motivate improving segmentation and overlap handling before testing on the held-out split.
 - Both download and offline checks passed for the dev and test archives. Release Clippy passed for the new example.
+
+## Multi-adapter selection
+
+- A later hardware probe listed an additional Quadro P400 before the Radeon 860M in Vulkan. GPU indices cannot be shared across providers. The app now prefers the target Radeon in each provider's own list, otherwise retaining the provider default. DXGI enumeration supplies the DirectML ID. CPU-safe mode skips accelerated inference.
+- Release Clippy and 58 active tests passed. In a two-adapter setup, the startup check selected the Radeon 860M for DirectML and 25 valid outputs. Whisper Small loaded and decoded both ten-second fixtures using the Radeon Vulkan selection. Performance and diagnostic reports now include the adapter names.
+- The initial two-hour background replay was interrupted by a host session change. 66 minutes of complete checkpoints preceded the interruption. No completed two-hour result follows from that run. A new endurance run on the updated engine is pending.

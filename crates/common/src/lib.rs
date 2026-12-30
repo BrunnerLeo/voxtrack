@@ -109,9 +109,34 @@ pub enum Quality {
     Accurate,
 }
 
+/// Provider indices are independent. In particular, Vulkan can list a docked
+/// GPU before the integrated Radeon of the target ThinkPad.
+pub fn preferred_adapter(devices: &[String]) -> Option<usize> {
+    devices
+        .iter()
+        .position(|name| {
+            let lower = name.to_ascii_lowercase();
+            lower.contains("radeon")
+                && lower
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|s| s == "860m")
+        })
+        .or_else(|| (!devices.is_empty()).then_some(0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prefer_target_gpu_without_assuming_the_adapter_order() {
+        let adapters = [
+            "Quadro P400".to_owned(),
+            "AMD Radeon(TM) 860M Graphics".to_owned(),
+        ];
+        assert_eq!(preferred_adapter(&adapters), Some(1));
+        assert_eq!(preferred_adapter(&adapters[..1]), Some(0));
+        assert_eq!(preferred_adapter(&[]), None);
+    }
     #[test]
     fn sample_clock_does_not_accumulate_roundoff() {
         assert_eq!(samples_ms(RATE * 7200), 7_200_000);

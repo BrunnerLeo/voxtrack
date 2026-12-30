@@ -63,7 +63,7 @@ fn main() -> Result<()> {
             let out = rec.decode(d, 0, Language::Auto, Quality::Balanced, partial)?;
             let took = t.elapsed();
             ensure!(rec.backend() == backend, "Backend changed during benchmark");
-            let row = serde_json::json!({"model":model.file_name().unwrap().to_string_lossy(),"fixture":path.file_name().unwrap().to_string_lossy(),"load_ms":load,"backend":rec.label(),"pass":pass,"partial":partial,"audio_ms":d.len()/16,"wall_ms":took.as_millis(),"rtf":took.as_secs_f64()*RATE as f64/d.len() as f64,"language":out.language,"wer":reference.as_deref().filter(|_|!partial).map(|reference|wer::score(reference,&text(&out.words))),"words":out.words.len(),"last_end_ms":out.words.last().map(|w|w.end)});
+            let row = serde_json::json!({"model":model.file_name().unwrap().to_string_lossy(),"fixture":path.file_name().unwrap().to_string_lossy(),"load_ms":load,"backend":rec.label(),"adapter":rec.adapter(),"pass":pass,"partial":partial,"audio_ms":d.len()/16,"wall_ms":took.as_millis(),"rtf":took.as_secs_f64()*RATE as f64/d.len() as f64,"language":out.language,"wer":reference.as_deref().filter(|_|!partial).map(|reference|wer::score(reference,&text(&out.words))),"words":out.words.len(),"last_end_ms":out.words.last().map(|w|w.end)});
             println!("{row}");
         }
     }

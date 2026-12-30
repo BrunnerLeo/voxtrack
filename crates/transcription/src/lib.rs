@@ -26,6 +26,7 @@ pub struct Recognizer {
     state: WhisperState,
     eot: i32,
     backend: Backend,
+    adapter: Option<String>,
     path: PathBuf,
     threads: i32,
 }
@@ -40,17 +41,24 @@ impl Recognizer {
             path.is_file(),
             "Install the selected Whisper model in Models"
         );
-        if preference != Backend::Cpu && !devices().is_empty() {
-            match Self::open(path, true) {
-                Ok(m) => return Ok(m),
-                Err(e) => tracing::warn!(error=%e,"Vulkan initialization failed, using CPU"),
+        if preference != Backend::Cpu {
+            let available = devices();
+            if let Some(i) = common::preferred_adapter(&available) {
+                match Self::open(path, Some((i, available[i].clone()))) {
+                    Ok(m) => return Ok(m),
+                    Err(e) => tracing::warn!(error=%e,"Vulkan initialization failed, using CPU"),
+                }
             }
         }
-        Self::open(path, false)
+        Self::open(path, None)
     }
-    fn open(path: &Path, gpu: bool) -> Result<Self> {
+    fn open(path: &Path, device: Option<(usize, String)>) -> Result<Self> {
+        let gpu = device.is_some();
         let mut p = WhisperContextParameters::default();
         p.use_gpu(gpu);
+        if let Some((id, _)) = &device {
+            p.gpu_device(i32::try_from(*id)?);
+        }
         p.flash_attn(true);
         let ctx =
             WhisperContext::new_with_params(path, p).context("Open multilingual GGML model")?;
@@ -66,9 +74,13 @@ impl Recognizer {
             } else {
                 Backend::Cpu
             },
+            adapter: device.map(|(_, name)| name),
             path: path.to_owned(),
             threads,
         })
+    }
+    pub fn adapter(&self) -> Option<&str> {
+        self.adapter.as_deref()
     }
     pub fn backend(&self) -> Backend {
         self.backend
@@ -105,7 +117,7 @@ impl Recognizer {
                 return Err(e);
             }
             tracing::warn!(error=%e,"Vulkan decode failed, retrying on CPU");
-            *self = Self::open(&self.path, false)?;
+            *self = Self::open(&self.path, None)?;
             self.decode_inner(data, language, quality, partial)?;
         }
         let lang = whisper_rs::get_lang_str(self.state.full_lang_id_from_state()).unwrap_or("und");

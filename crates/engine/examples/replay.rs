@@ -135,7 +135,7 @@ fn main() -> Result<()> {
         "mean_cpu_pct":avg(&cpu),"max_ram_mib":max_ram,"peak_depth":m.peak_depth,"audio_drops":m.dropped_audio,
         "video_skips":m.dropped_video,"window_drops":m.dropped_windows,"audio_frames":m.audio_frames,
         "max_audio_latency_ms":m.max_audio_ms,"av_windows":m.asd_windows,"inferences":m.inference_count,
-        "decode_compute_ms":m.speech_compute_ms,"speech_backend":m.engine,"asd_backend":m.speaker,"detector_backend":m.detector,
+        "decode_compute_ms":m.speech_compute_ms,"speech_backend":m.engine,"speech_adapter":m.speech_adapter,"vision_adapter":m.vision_adapter,"asd_backend":m.speaker,"detector_backend":m.detector,
         "final_lag_max_ms":final_latencies.iter().max()
     });
     println!("{report}");

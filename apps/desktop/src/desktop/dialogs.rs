@@ -168,6 +168,21 @@ impl Desktop {
                     &format!("{}   ·   {}", name(&m.detector), name(&m.encoder)),
                 );
                 details(ui, p, "Active speaker", &name(&m.speaker));
+                if m.speech_adapter.is_some() && m.speech_adapter == m.vision_adapter {
+                    details(
+                        ui,
+                        p,
+                        "Speech · detection GPU",
+                        m.speech_adapter.as_deref().unwrap_or_default(),
+                    );
+                } else {
+                    if let Some(adapter) = &m.speech_adapter {
+                        details(ui, p, "Speech GPU", adapter);
+                    }
+                    if let Some(adapter) = &m.vision_adapter {
+                        details(ui, p, "Detection GPU", adapter);
+                    }
+                }
                 details(
                     ui,
                     p,

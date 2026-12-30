@@ -109,6 +109,7 @@ pub(super) fn run(
         s.language = decoded.language;
         let m = &mut s.metrics;
         m.engine = model.label().into();
+        m.speech_adapter = model.adapter().map(str::to_owned);
         m.rtf = rtf;
         m.depth = finals.len();
         m.transcript_ms = now.saturating_sub(window.end());

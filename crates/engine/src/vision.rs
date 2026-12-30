@@ -60,6 +60,7 @@ impl Models {
         }
         let mut s = shared.monitor.write();
         s.metrics.detector = detector.label().into();
+        s.metrics.vision_adapter = detector.adapter().map(str::to_owned);
         if let Some(m) = encoder.as_ref() {
             s.metrics.encoder = m.label().into();
         }
@@ -294,6 +295,7 @@ pub(super) fn track(
                 let mut s = shared.monitor.write();
                 s.metrics.detector_ms = start.elapsed().as_secs_f32() * 1000.;
                 s.metrics.detector = detector.label().into();
+                s.metrics.vision_adapter = detector.adapter().map(str::to_owned);
             }
             visible = tracker.update(at, &detections);
             memory.retain(|_, m| at.saturating_sub(m.last) < 1600);

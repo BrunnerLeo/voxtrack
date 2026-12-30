@@ -103,7 +103,7 @@ fn main() -> Result<()> {
             println!(
                 "{}",
                 serde_json::json!({"model":name,"input":lang,"language":s.language,
-                "mode":tag,"backend":m.engine,"fixed_language":cfg.language!=Language::Auto,
+                "mode":tag,"adapter":m.speech_adapter,"backend":m.engine,"fixed_language":cfg.language!=Language::Auto,
                 "startup_ms":load,"first_partial_ms":m.first_partial_ms,"first_final_ms":m.first_final_ms,
                 "audio_ms":s.elapsed,"compute_ms":m.speech_compute_ms,"inferences":m.inference_count,
                 "peak_queue":m.peak_depth,"wer":score})

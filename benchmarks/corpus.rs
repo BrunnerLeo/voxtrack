@@ -170,7 +170,7 @@ fn main() -> Result<()> {
             "{}",
             json!({
                 "corpus":"google/fleurs","locale":locale,"split":split,"mode":mode,"fixed_language":fixed,"model":key,
-                "backend":rec.label(),"rows":total.rows,"skipped_long":total.skipped_long,"empty":total.empty,
+                "backend":rec.label(),"adapter":rec.adapter(),"rows":total.rows,"skipped_long":total.skipped_long,"empty":total.empty,
                 "decodes":total.decoded,"language_hits":total.matching_language,"audio_s":duration,
                 "decode_s":total.compute,"wall_s":start.elapsed().as_secs_f64(),"decode_rtf":total.compute/duration,
                 "nonpositive_words":total.nonpositive_words,"reference":total.reference,"hypothesis":total.hypothesis,

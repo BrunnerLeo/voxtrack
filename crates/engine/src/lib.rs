@@ -65,6 +65,8 @@ pub struct Metrics {
     pub dropped_windows: u64,
     pub rtf: f32,
     pub engine: String,
+    pub speech_adapter: Option<String>,
+    pub vision_adapter: Option<String>,
     pub detector: String,
     pub speaker: String,
     pub encoder: String,
@@ -425,6 +427,7 @@ fn supervise(
         s.session = id;
         if let Some(m) = model.as_ref() {
             s.metrics.engine = m.model.label().into();
+            s.metrics.speech_adapter = m.model.adapter().map(str::to_owned);
         }
     }
     let frames = ArrayQueue::new(1);

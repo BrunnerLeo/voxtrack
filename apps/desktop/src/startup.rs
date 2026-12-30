@@ -108,7 +108,9 @@ fn check(output: &Path) -> Result<()> {
     let data = serde_json::json!({
         "version":env!("CARGO_PKG_VERSION"),"platform":env::consts::OS,"arch":env::consts::ARCH,
         "cpu_safe":cpu_safe(),"vulkan_build":cfg!(feature="vulkan"),"vulkan_devices":devices,
-        "onnx_backend":model.label(),"light_asd_scores":count
+        "onnx_backend":model.label(),"light_asd_scores":count,
+        "preferred_vulkan_device":common::preferred_adapter(&devices).map(|id| &devices[id]),
+        "onnx_adapter":model.adapter()
     });
     let file = File::create_new(output).context("Choose a new diagnostics file")?;
     serde_json::to_writer_pretty(file, &data)?;
