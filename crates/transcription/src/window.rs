@@ -1,5 +1,5 @@
 use audio_capture::{FRAME_MS, Frame, N};
-use common::{Ms, Quality, Word, samples_ms};
+use common::{Ms, Quality, RATE, Word, samples_ms};
 use std::collections::VecDeque;
 
 pub struct Window {
@@ -12,6 +12,33 @@ pub struct Window {
 impl Window {
     pub fn end(&self) -> Ms {
         self.start + samples_ms(self.data.len())
+    }
+    /// Catch up with pending finals without decoding the same audio twice.
+    /// Require identical overlapping samples, no gap and a bounded total span.
+    /// Never bridge a pause, release marker or missing window.
+    pub fn extend_continuation(&mut self, next: &Self) -> bool {
+        if !self.finalised
+            || !self.continues
+            || !next.finalised
+            || next.release()
+            || next.start < self.start
+            || next.start >= self.end()
+            || next.end() <= self.end()
+            || next.end() - self.start > 24_000
+        {
+            return false;
+        }
+        let overlap = (self.end() - next.start) as usize * (RATE / 1000);
+        if overlap == 0
+            || overlap > self.data.len()
+            || overlap >= next.data.len()
+            || self.data[self.data.len() - overlap..] != next.data[..overlap]
+        {
+            return false;
+        }
+        self.data.extend_from_slice(&next.data[overlap..]);
+        self.continues = next.continues;
+        true
     }
     /// A pause immediately following a hard cut can leave no additional
     /// speech to decode. Release any tentative edge words without inference.
@@ -40,7 +67,7 @@ const PREROLL: usize = 16;
 impl Windowing {
     pub fn new(quality: Quality) -> Self {
         let (initial_max, max, overlap, cadence, silence) = match quality {
-            Quality::Fast => (150, 244, 48, 48, 20),
+            Quality::Fast => (145, 307, 145, 55, 23),
             Quality::Balanced => (182, 422, 182, 68, 31),
             Quality::Accurate => (640, 800, 200, 93, 43),
         };
@@ -354,6 +381,48 @@ mod tests {
         );
     }
     #[test]
+    fn backlogged_windows_can_reconstruct_contiguous_speech_without_sample_loss() {
+        for quality in [Quality::Fast, Quality::Balanced, Quality::Accurate] {
+            let mut windower = Windowing::new(quality);
+            let mut windows = vec![];
+            let mut samples = vec![];
+            for i in 0..910 {
+                let mut input = frame(i, true);
+                input.samples.fill(i as f32 * 0.0001);
+                samples.extend_from_slice(&input.samples);
+                windower.push(input, false, |w| windows.push(w));
+            }
+            windower.flush(|w| windows.push(w));
+            assert!(windows.len() > 1);
+            let mut first = windows.remove(0);
+            for next in windows {
+                assert!(first.extend_continuation(&next));
+            }
+            assert_eq!(first.data, samples);
+            assert!(!first.continues);
+        }
+    }
+    #[test]
+    fn batches_stop_at_nonmatching_audio_time_limits_and_silence() {
+        let w = |at, count, continues| Window {
+            start: at,
+            data: vec![0.05; N * count],
+            finalised: true,
+            continues,
+        };
+        let mut a = w(0, 200, true);
+        let mut b = w(1600, 200, true);
+        b.data[0] = 0.8;
+        assert!(!a.extend_continuation(&b));
+        assert!(!a.extend_continuation(&w(1600, 1500, true)));
+        assert!(!a.extend_continuation(&w(3400, 200, true)));
+        assert!(!a.extend_continuation(&w(3200, 0, false)));
+        assert_eq!(a.end(), 3200);
+        assert!(a.extend_continuation(&w(1600, 200, false)));
+        assert!(!a.extend_continuation(&w(3200, 200, true)));
+        assert_eq!(a.end(), 4800);
+    }
+    #[test]
     fn silent_boundary_and_immediate_stop_release_a_held_word_once() {
         for quiet in [0, 50] {
             let mut w = Windowing::new(Quality::Balanced);
@@ -422,7 +491,7 @@ mod tests {
         }
         w.flush(|x| spans.push((x.start, x.end())));
         assert_eq!(spans.len(), 4);
-        assert_eq!(spans[0].1 - spans[1].0, 48 * 16);
+        assert_eq!(spans[0].1 - spans[1].0, 145 * 16);
         assert!(spans[0].0 > 2500);
     }
 }

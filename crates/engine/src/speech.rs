@@ -3,10 +3,7 @@ use anyhow::{Context, Result};
 use common::{Clock, Language, Ms, Quality, RATE};
 use crossbeam_channel::{Receiver, RecvTimeoutError};
 use crossbeam_queue::ArrayQueue;
-use std::{
-    sync::atomic::Ordering,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use transcription::{Recognizer, Stitcher, Window, text};
 
 // Time from the end of each word to its durable commit. Fixed 100 ms bins
@@ -80,6 +77,27 @@ pub(super) fn prepare(cfg: &Settings, cache: &Cache) -> Result<Cached> {
     })
 }
 
+/// Pull existing overlapping finals together only when already queued. Keep
+/// the first incompatible item for the next turn so FIFO order is unchanged.
+fn batch(
+    mut speech: Window,
+    finals: &Receiver<Window>,
+    pending: &mut Option<Window>,
+) -> (Window, u64) {
+    let mut count = 0;
+    while speech.finalised
+        && speech.continues
+        && let Ok(next) = finals.try_recv()
+    {
+        if !speech.extend_continuation(&next) {
+            *pending = Some(next);
+            break;
+        }
+        count += 1;
+    }
+    (speech, count)
+}
+
 pub(super) fn run(
     cfg: &Settings,
     clock: Clock,
@@ -98,8 +116,12 @@ pub(super) fn run(
     let mut last_final = 0;
     let mut committed = 0usize;
     let mut lag = WordLag::default();
+    let mut pending = None;
     loop {
-        let window = match finals.recv_timeout(Duration::from_millis(12)) {
+        let next = pending
+            .take()
+            .map_or_else(|| finals.recv_timeout(Duration::from_millis(12)), Ok);
+        let window = match next {
             Ok(w) => w,
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
@@ -113,9 +135,12 @@ pub(super) fn run(
                 w
             }
         };
+        let (window, merged) = batch(window, &finals, &mut pending);
         let duration = window.end().saturating_sub(window.start).max(1);
-        let quality = if !finals.is_empty() {
-            Quality::Fast
+        let quality = if cfg.quality == Quality::Accurate
+            && (!finals.is_empty() || pending.is_some() || merged > 0)
+        {
+            Quality::Balanced
         } else {
             cfg.quality
         };
@@ -168,9 +193,12 @@ pub(super) fn run(
             s.partial = text(&words);
         }
         let mut s = shared.monitor.write();
-        s.metrics.depth = finals.len();
+        s.metrics.depth = finals.len() + usize::from(pending.is_some());
+        s.metrics.peak_depth = s.metrics.peak_depth.max(s.metrics.depth);
+        if s.metrics.depth > 0 || rtf > 0.85 {
+            shared.defer_optional_work(clock.now());
+        }
         let Some(language) = language else {
-            shared.backlog.store(!finals.is_empty(), Ordering::Relaxed);
             continue;
         };
         s.language = language;
@@ -181,9 +209,7 @@ pub(super) fn run(
         m.transcript_ms = clock.now().saturating_sub(window.end());
         m.inference_count += 1;
         m.speech_compute_ms += took.as_millis() as u64;
-        shared
-            .backlog
-            .store(!finals.is_empty() || rtf > 0.85, Ordering::Relaxed);
+        m.merged_windows += merged;
     }
     Ok(())
 }
@@ -191,6 +217,26 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn batch_keeps_the_first_gap_and_release_in_order() {
+        let (tx, rx) = crossbeam_channel::bounded(5);
+        let w = |at, samples, continues| Window {
+            start: at,
+            data: vec![0.4; samples],
+            finalised: true,
+            continues,
+        };
+        tx.send(w(200, 6400, true)).unwrap();
+        tx.send(w(500, 6400, true)).unwrap();
+        tx.send(w(900, 0, false)).unwrap();
+        tx.send(w(1500, 6400, false)).unwrap();
+        let mut pending = None;
+        let (first, n) = batch(w(0, 6400, true), &rx, &mut pending);
+        assert_eq!((first.start, first.end(), n), (0, 900, 2));
+        assert!(pending.take().unwrap().release());
+        assert_eq!(rx.recv().unwrap().start, 1500);
+        assert!(rx.is_empty());
+    }
     #[test]
     fn word_lag_is_bounded_and_includes_stop_and_outliers() {
         let mut lag = WordLag::default();

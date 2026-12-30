@@ -159,11 +159,10 @@ struct SpeechQueue<'a> {
 
 impl SpeechQueue<'_> {
     fn push(&self, frame: Frame) {
-        self.windows.borrow_mut().push(
-            frame,
-            self.tx.is_empty() && !self.shared.backlog.load(Ordering::Relaxed),
-            |win| self.enqueue(win),
-        );
+        let available = self.tx.is_empty() && !self.shared.congested(frame.at);
+        self.windows
+            .borrow_mut()
+            .push(frame, available, |win| self.enqueue(win));
     }
 
     fn flush(&self) {
@@ -171,6 +170,7 @@ impl SpeechQueue<'_> {
     }
 
     fn enqueue(&self, win: Window) {
+        let at = win.end();
         if win.finalised {
             self.partials.pop();
             match self.tx.try_send(win) {
@@ -185,7 +185,9 @@ impl SpeechQueue<'_> {
             self.partials.force_push(win);
         }
         let depth = self.tx.len();
-        self.shared.backlog.store(depth >= 2, Ordering::Relaxed);
+        if depth >= 2 {
+            self.shared.defer_optional_work(at);
+        }
         let mut s = self.shared.monitor.write();
         s.metrics.depth = depth;
         s.metrics.peak_depth = s.metrics.peak_depth.max(depth);
@@ -364,7 +366,10 @@ mod tests {
             queue(at, true);
         }
         assert!(q.partials.is_empty());
-        assert!(shared.backlog.load(Ordering::Relaxed));
+        assert!(shared.congested(1000));
+        shared.defer_optional_work(20);
+        assert!(shared.congested(2550));
+        assert!(!shared.congested(3000));
         assert_eq!(rx.try_iter().map(|w| w.start).collect::<Vec<_>>(), [48, 64]);
         assert_eq!(shared.monitor.read().metrics.peak_depth, 2);
         assert_eq!(shared.monitor.read().metrics.dropped_windows, 1);

@@ -158,7 +158,7 @@ fn main() -> Result<()> {
         "word_lag_max_ms":m.word_lag_max_ms,"camera_frames":m.camera_frames,"last_ram_mib":rss_end,
         "process_cpu_ms_at_last_sample":cpu_ms,"logical_threads":threads,
         "mean_queue_sample":depth_sum as f64 / depth_samples.max(1) as f64,
-        "final_depth":m.depth
+        "final_depth":m.depth,"merged_windows":m.merged_windows
     });
     println!("{report}");
     ensure!(

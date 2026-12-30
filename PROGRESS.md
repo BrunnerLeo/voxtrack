@@ -176,3 +176,9 @@
 - Failed workers leave the session marked Interrupted. A controlled SQLite failure on the second insert preserved the first line and a subsequent clean session succeeded. Invalid replay files are checked before starting a new session.
 - Five licensed integration tests passed in 137.61 s, including the intentional autosave failure. After attenuation by a factor of 64, 35 English words were transcribed and 17 received a visual speaker. Quiet white noise produced no speech or active highlights.
 - The two- and three-person composites each had 16 matched left and one matched right word in stable scoring intervals. No scored words went to the wrong side. Evidence for the second speaker is limited. The simultaneous mix had 130 concurrent activation polls. These controls cover mechanics with two short inputs and a still image. They do not measure conversational speaker error rates.
+
+## Low latency and backpressure
+
+- Low latency now uses 2.32 s and 4.912 s ceilings with 2.32 s overlap. All final decodes keep full encoder context. The same 32-row Small Vulkan development sample went from 383 to 98 German edits (15.5%) and from 300 to 96 English edits (12.7%). No word had a nonpositive duration.
+- When final jobs pile up, the worker can merge up to 24 seconds of contiguous audio with identical overlaps. It preserves pauses, ordering and release markers. Optional work throttles expire, allowing visual updates and partials to resume. Beam search can fall back to greedy decoding.
+- Release Clippy, 71 active Rust tests and four additional example tests passed. New controls cover exact reconstruction, gaps, nonmatching samples, deadlines, release order and temporary load shedding. Longer runs remain necessary for real throughput measurements.

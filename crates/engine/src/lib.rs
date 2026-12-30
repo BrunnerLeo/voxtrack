@@ -73,6 +73,7 @@ pub struct Metrics {
     pub first_partial_ms: Option<Ms>,
     pub first_final_ms: Option<Ms>,
     pub inference_count: u64,
+    pub merged_windows: u64,
     pub camera_frames: u64,
     pub asd_windows: u64,
     pub audio_frames: u64,
@@ -161,7 +162,7 @@ struct Shared {
     camera_count: AtomicU64,
     detect_count: AtomicU64,
     skip_count: AtomicU64,
-    backlog: AtomicBool,
+    defer_until: AtomicU64,
 }
 impl Shared {
     fn new(cfg: &Settings) -> Self {
@@ -183,8 +184,17 @@ impl Shared {
             camera_count: AtomicU64::new(0),
             detect_count: AtomicU64::new(0),
             skip_count: AtomicU64::new(0),
-            backlog: AtomicBool::new(false),
+            defer_until: AtomicU64::new(0),
         }
+    }
+    // Never leave tracking permanently throttled after one slow decode or
+    // clear the pressure signal just because a new window has been queued.
+    fn defer_optional_work(&self, at: Ms) {
+        self.defer_until
+            .fetch_max(at.saturating_add(2500), Ordering::Relaxed);
+    }
+    fn congested(&self, at: Ms) -> bool {
+        at < self.defer_until.load(Ordering::Relaxed)
     }
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Acquire)

@@ -261,7 +261,7 @@ pub(super) fn track(
             continue;
         };
         let at = frame.at;
-        let pressure = shared.backlog.load(Ordering::Relaxed);
+        let pressure = shared.congested(at);
         let hz = if pressure {
             cfg.detection_hz.min(8)
         } else {

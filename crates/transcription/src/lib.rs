@@ -185,8 +185,9 @@ impl Recognizer {
         p.set_no_context(true);
         p.set_suppress_nst(true);
         p.set_temperature_inc(0.);
-        // 50 encoder positions per second. Keep more right context on finals.
-        if partial || quality == Quality::Fast {
+        // Shortened encoder context is suitable for provisional text only.
+        // Final lines in every mode use Whisper's full audio context.
+        if partial {
             let needed = audio.len().div_ceil(320);
             p.set_audio_ctx((needed + 150).next_multiple_of(64).clamp(256, 1500) as i32);
         }
