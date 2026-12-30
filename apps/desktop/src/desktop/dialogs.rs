@@ -153,7 +153,7 @@ impl Desktop {
                 let first = |ms: Option<Ms>| {
                     ms.map_or("—".to_owned(), |v| format!("{:.2} s", v as f32 / 1000.))
                 };
-                ui.spacing_mut().item_spacing.y = 4.;
+                ui.spacing_mut().item_spacing.y = 3.;
                 details(
                     ui,
                     p,
@@ -208,7 +208,17 @@ impl Desktop {
                 details(
                     ui,
                     p,
-                    "Transcript lag · real-time factor",
+                    "Saved word lag · p50 / p95",
+                    &format!(
+                        "{}   ·   {}",
+                        first(m.word_lag_p50_ms),
+                        first(m.word_lag_p95_ms)
+                    ),
+                );
+                details(
+                    ui,
+                    p,
+                    "Window lag · real-time factor",
                     &format!("{} ms   ·   {:.2}×", m.transcript_ms, m.rtf),
                 );
                 details(
@@ -236,7 +246,7 @@ impl Desktop {
                 body(
                     ui,
                     p,
-                    "Live or last session. Speech processing below 1.0× is faster than real time. Idle rendering slows to save power.",
+                    "Word lag runs from speech to autosave. The real-time factor compares one decode with its audio length. Watch the queue for delays.",
                 );
                 *close = actions(ui, p, close, "Close", Kind::Subtle);
             }

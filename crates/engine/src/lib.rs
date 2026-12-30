@@ -78,6 +78,11 @@ pub struct Metrics {
     pub audio_frames: u64,
     pub max_audio_ms: u64,
     pub speech_compute_ms: u64,
+    pub drain_ms: Ms,
+    pub committed_words: u64,
+    pub word_lag_p50_ms: Option<Ms>,
+    pub word_lag_p95_ms: Option<Ms>,
+    pub word_lag_max_ms: Ms,
 }
 #[derive(Clone, Default, Debug)]
 pub struct Monitor {
@@ -576,7 +581,13 @@ fn supervise(
         }
         Ok(())
     });
-    let elapsed = shared.monitor.read().elapsed;
+    let elapsed = {
+        let mut s = shared.monitor.write();
+        s.metrics.camera_frames = shared.camera_count.load(Ordering::Relaxed);
+        s.metrics.dropped_video = shared.skip_count.load(Ordering::Relaxed);
+        s.metrics.drain_ms = clock.now().saturating_sub(s.elapsed);
+        s.elapsed
+    };
     if let Some(id) = id {
         store.finish(id, elapsed).context("Finalize session")?;
     }

@@ -69,8 +69,11 @@ fn main() -> Result<()> {
     let mut fps = vec![];
     let mut tracking = vec![];
     let mut max_ram = 0u64;
-    let mut final_latencies = Vec::new();
-    let mut count = 0;
+    let mut cpu_ms = 0;
+    let mut rss_end = 0;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut depth_sum = 0usize;
+    let mut depth_samples = 0usize;
     let mut system = sysinfo::System::new()?;
     let pid = sysinfo::get_current_pid().unwrap();
     while !e.is_done() {
@@ -82,7 +85,12 @@ fn main() -> Result<()> {
         if s.elapsed >= tick + 1000 {
             tick = s.elapsed;
             system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
-            let ram = system.process(pid).map_or(0, |p| p.memory()) / 1048576;
+            let process = system.process(pid).context("Replay process metrics")?;
+            cpu_ms = process.accumulated_cpu_time();
+            let ram = process.memory() / 1048576;
+            rss_end = ram;
+            depth_sum += m.depth;
+            depth_samples += 1;
             max_ram = max_ram.max(ram);
             if tick >= 2000 {
                 cpu.push(m.cpu);
@@ -92,14 +100,11 @@ fn main() -> Result<()> {
             if tick < 15000 || tick % 60000 < 1050 {
                 println!(
                     "{}",
-                    json!({"t":s.elapsed,"fps":m.camera_fps,"track_fps":m.tracking_fps,"cpu":m.cpu,"ram_mib":ram,"rtf":m.rtf,"depth":m.depth,"drops":m.dropped_video,"asr":m.engine,"detector":m.detector,"asd":m.speaker,"av_windows":m.asd_windows,"av_ms":m.speaker_ms,"level":s.level,"voice":s.voice,"p":s.faces.first().map(|f|f.probability)})
+                    json!({"t":s.elapsed,"fps":m.camera_fps,"track_fps":m.tracking_fps,"cpu":m.cpu,"ram_mib":ram,"cpu_ms":cpu_ms,"rtf":m.rtf,"depth":m.depth,
+                    "peak_depth":m.peak_depth,"audio_drops":m.dropped_audio,"window_drops":m.dropped_windows,
+                    "words":m.committed_words,"p95_ms":m.word_lag_p95_ms,"drops":m.dropped_video,"asr":m.engine,"detector":m.detector,"asd":m.speaker,"av_windows":m.asd_windows,"av_ms":m.speaker_ms,"level":s.level,"voice":s.voice,"p":s.faces.first().map(|f|f.probability)})
                 );
             }
-        }
-        let rows = e.new_segments(count);
-        if !rows.is_empty() {
-            final_latencies.push(s.elapsed.saturating_sub(rows.last().unwrap().end));
-            count += rows.len();
         }
         for face in &s.faces {
             peaks = peaks.max(face.probability);
@@ -110,6 +115,7 @@ fn main() -> Result<()> {
         thread::sleep(Duration::from_millis(32));
     }
     e.join();
+    let wall_ms = now.elapsed().as_millis();
     let s = e.monitor();
     while let Some(w) = e.problem() {
         eprintln!("{w}");
@@ -128,19 +134,39 @@ fn main() -> Result<()> {
         .sum();
     let avg = |s: &[f32]| s.iter().sum::<f32>() / s.len().max(1) as f32;
     let m = s.metrics;
+    ensure!(
+        m.committed_words == words as u64,
+        "Timing population mismatch"
+    );
+    ensure!(
+        rows.windows(2).all(|pair| pair[0].end <= pair[1].start),
+        "Overlapping segments"
+    );
+    ensure!(
+        rows.iter().flat_map(|s| &s.words).all(|w| w.end > w.start),
+        "Empty word interval"
+    );
     let report = json!({
-        "wall_ms":now.elapsed().as_millis(),"startup_ms":live,"elapsed_ms":s.elapsed,"segments":rows.len(),"visual_segments":known,
+        "wall_ms":wall_ms,"startup_ms":live,"drain_ms":m.drain_ms,"elapsed_ms":s.elapsed,"segments":rows.len(),"visual_segments":known,
         "words":words,"visual_words":visual_words,"first_partial_ms":m.first_partial_ms,"first_final_ms":m.first_final_ms,
         "max_speaker_probability":peaks,"mean_camera_fps":avg(&fps),"mean_tracking_fps":avg(&tracking),
         "mean_cpu_pct":avg(&cpu),"max_ram_mib":max_ram,"peak_depth":m.peak_depth,"audio_drops":m.dropped_audio,
         "video_skips":m.dropped_video,"window_drops":m.dropped_windows,"audio_frames":m.audio_frames,
         "max_audio_latency_ms":m.max_audio_ms,"av_windows":m.asd_windows,"inferences":m.inference_count,
         "decode_compute_ms":m.speech_compute_ms,"speech_backend":m.engine,"speech_adapter":m.speech_adapter,"vision_adapter":m.vision_adapter,"asd_backend":m.speaker,"detector_backend":m.detector,
-        "final_lag_max_ms":final_latencies.iter().max()
+        "word_lag_p50_ms":m.word_lag_p50_ms,"word_lag_p95_ms":m.word_lag_p95_ms,
+        "word_lag_max_ms":m.word_lag_max_ms,"camera_frames":m.camera_frames,"last_ram_mib":rss_end,
+        "process_cpu_ms_at_last_sample":cpu_ms,"logical_threads":threads,
+        "mean_queue_sample":depth_sum as f64 / depth_samples.max(1) as f64,
+        "final_depth":m.depth
     });
     println!("{report}");
     ensure!(
-        words > 0 && m.asd_windows > 0 && m.dropped_windows == 0 && m.dropped_audio == 0,
+        words > 0
+            && m.asd_windows > 0
+            && m.dropped_windows == 0
+            && m.dropped_audio == 0
+            && m.depth == 0,
         "Incomplete replay"
     );
     Ok(())

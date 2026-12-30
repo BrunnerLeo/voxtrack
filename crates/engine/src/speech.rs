@@ -1,6 +1,6 @@
 use crate::{Cache, Cached, Settings, Shared};
 use anyhow::{Context, Result};
-use common::{Clock, Language, Quality, RATE};
+use common::{Clock, Language, Ms, Quality, RATE};
 use crossbeam_channel::{Receiver, RecvTimeoutError};
 use crossbeam_queue::ArrayQueue;
 use std::{
@@ -8,6 +8,53 @@ use std::{
     time::{Duration, Instant},
 };
 use transcription::{Recognizer, Stitcher, Window, text};
+
+// Time from the end of each word to its durable commit. Fixed 100 ms bins
+// bound memory independently of session length. The overflow bin reports
+// the measured maximum, so quantiles are upper bounds.
+#[derive(Clone, Debug)]
+struct WordLag {
+    counts: [u64; 301],
+    words: u64,
+    max: Ms,
+}
+impl Default for WordLag {
+    fn default() -> Self {
+        Self {
+            counts: [0; 301],
+            words: 0,
+            max: 0,
+        }
+    }
+}
+impl WordLag {
+    fn record(&mut self, now: Ms, words: impl Iterator<Item = Ms>) {
+        for end in words {
+            let lag = now.saturating_sub(end);
+            self.counts[(lag / 100).min(300) as usize] += 1;
+            self.words += 1;
+            self.max = self.max.max(lag);
+        }
+    }
+    fn percentile_ms(&self, p: u8) -> Option<Ms> {
+        if self.words == 0 {
+            return None;
+        }
+        let rank = (self.words * u64::from(p.clamp(1, 100))).div_ceil(100);
+        let mut total = 0;
+        for (i, n) in self.counts.iter().enumerate() {
+            total += n;
+            if total >= rank {
+                return Some(if i == 300 {
+                    self.max
+                } else {
+                    (i as u64 * 100 + 99).min(self.max)
+                });
+            }
+        }
+        None
+    }
+}
 
 pub(super) fn prepare(cfg: &Settings, cache: &Cache) -> Result<Cached> {
     let path = cfg.library().verified(&cfg.model)?;
@@ -50,6 +97,7 @@ pub(super) fn run(
     let mut stitcher = Stitcher::default();
     let mut last_final = 0;
     let mut committed = 0usize;
+    let mut lag = WordLag::default();
     loop {
         let window = match finals.recv_timeout(Duration::from_millis(12)) {
             Ok(w) => w,
@@ -95,12 +143,21 @@ pub(super) fn run(
                 store
                     .append(id, committed, &segments)
                     .context("Autosave failed. Earlier segments are still saved.")?;
+                lag.record(
+                    clock.now(),
+                    segments.iter().flat_map(|s| s.words.iter().map(|w| w.end)),
+                );
                 committed += segments.len();
                 shared.segments.write().extend(segments);
             }
             let mut s = shared.monitor.write();
             if committed > 0 {
-                s.metrics.first_final_ms.get_or_insert_with(|| clock.now());
+                let m = &mut s.metrics;
+                m.first_final_ms.get_or_insert_with(|| clock.now());
+                m.committed_words = lag.words;
+                m.word_lag_p50_ms = lag.percentile_ms(50);
+                m.word_lag_p95_ms = lag.percentile_ms(95);
+                m.word_lag_max_ms = lag.max;
             }
             s.partial = text(stitcher.pending());
         } else if finals.is_empty() {
@@ -129,4 +186,21 @@ pub(super) fn run(
             .store(!finals.is_empty() || rtf > 0.85, Ordering::Relaxed);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn word_lag_is_bounded_and_includes_stop_and_outliers() {
+        let mut lag = WordLag::default();
+        assert_eq!(lag.percentile_ms(50), None);
+        lag.record(1000, [1001, 980, 910, 701, 501].into_iter());
+        assert_eq!(lag.percentile_ms(50), Some(99));
+        assert_eq!(lag.percentile_ms(95), Some(499));
+        lag.record(44_000, [1].into_iter());
+        assert_eq!(lag.words, 6);
+        assert_eq!(lag.percentile_ms(95), Some(43_999));
+        assert_eq!(lag.max, 43_999);
+    }
 }
