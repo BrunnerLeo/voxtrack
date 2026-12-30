@@ -5,9 +5,16 @@ param(
     [Parameter(Mandatory)][string] $Portable,
     [Parameter(Mandatory)][string] $Zip,
     [Parameter(Mandatory)][string] $Installer,
-    [string] $WorkDir = [IO.Path]::GetTempPath()
+    [string] $WorkDir = [IO.Path]::GetTempPath(),
+    [string] $VerifyKit,
+    [string] $VerifyFixtures
 )
 $ErrorActionPreference = 'Stop'
+if ([bool]$VerifyKit -ne [bool]$VerifyFixtures) { throw 'Supply both -VerifyKit and -VerifyFixtures, or neither.' }
+if ($VerifyKit) {
+    $VerifyKit = [IO.Path]::TrimEndingDirectorySeparator((Resolve-Path -LiteralPath $VerifyKit).Path)
+    $VerifyFixtures = (Resolve-Path -LiteralPath $VerifyFixtures).Path
+}
 $check = Join-Path $WorkDir ("check-" + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($check) | Out-Null
 $zipRoot = Join-Path $check 'portable'
@@ -47,6 +54,12 @@ try {
         foreach ($mode in @('normal','cpu')) {
             $dest = Join-Path $root "$mode.json"
             $arguments = '--self-check "{0}"' -f $dest
+            # Exercise each provider once on the extracted release executables.
+            $pipeline = $VerifyKit -and (($root -eq $zipRoot -and $mode -eq 'normal') -or ($root -eq $msiRoot -and $mode -eq 'cpu'))
+            if ($pipeline) {
+                $stem = Join-Path $VerifyFixtures $(if ($mode -eq 'normal') { 'en' } else { 'de' })
+                $arguments += ' --verify-pipeline "{0}" "{1}"' -f $VerifyKit,$stem
+            }
             if ($mode -eq 'cpu') { $arguments += ' --cpu-safe' }
             $test = Start-Process -FilePath $app[0].FullName -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait
             if ($test.ExitCode -ne 0) { throw "The $mode executable returned $($test.ExitCode)." }
@@ -55,6 +68,16 @@ try {
             if ($mode -eq 'cpu' -and ($d.onnx_backend -ne 'CPU' -or $d.vulkan_build)) { throw 'The CPU fallback path did not load.' }
             if ($mode -eq 'normal' -and (Test-Path -LiteralPath "$env:SystemRoot\System32\vulkan-1.dll") -and -not $d.vulkan_build) {
                 throw 'Expected the packaged Vulkan companion on this machine.'
+            }
+            if ($pipeline) {
+                $p = $d.pipeline
+                if (-not $p.saved_segments -or -not $p.attributed_words -or $p.audio_frames -ne 625 -or $p.audio_drops -or $p.window_drops) {
+                    throw 'Packaged pipeline validation failed.'
+                }
+                if ($mode -eq 'cpu' -and ($p.speech_backend -ne 'CPU' -or $p.active_speaker_backend -ne 'CPU' -or $p.detection_backend -ne 'CPU' -or $p.recognition_backend -ne 'CPU')) {
+                    throw 'CPU-safe mode did not apply to all models.'
+                }
+                Write-Host "Replayed $($p.words) words with $($p.speech_backend) and $($p.active_speaker_backend). Saved $($p.saved_segments) segments."
             }
             Write-Host "Verified $mode ($($d.onnx_backend)) from $root"
         }

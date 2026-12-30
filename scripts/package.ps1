@@ -5,7 +5,9 @@ param(
     [string] $BuildRoot = (Join-Path $env:LOCALAPPDATA 'VoxTrackBuild'),
     [string] $TargetDir = $env:CARGO_TARGET_DIR,
     [string] $OutputDir = (Join-Path $PSScriptRoot '..\dist'),
-    [string] $Binaries
+    [string] $Binaries,
+    [string] $VerifyKit,
+    [string] $VerifyFixtures
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\env.ps1" -BuildRoot $BuildRoot -TargetDir $TargetDir
@@ -80,7 +82,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Installer linking or validation failed.' }
     $zip = Join-Path $work "$product.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($stage,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
-    & "$PSScriptRoot\verify-package.ps1" -Portable $stage -Zip $zip -Installer $msi -WorkDir $work
+    & "$PSScriptRoot\verify-package.ps1" -Portable $stage -Zip $zip -Installer $msi -WorkDir $work -VerifyKit $VerifyKit -VerifyFixtures $VerifyFixtures
     [IO.Directory]::CreateDirectory($OutputDir) | Out-Null
     $dest = Join-Path $OutputDir $product
     [IO.Directory]::CreateDirectory($dest) | Out-Null

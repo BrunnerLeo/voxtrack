@@ -187,3 +187,9 @@
 
 - Added 21 seconds of real-time split screen replay, with ten seconds per source, one second of silence, and the inactive tile frozen. The test ignores initial warmup and the handover itself. It requires five or more matched words per side and zero wrong-side labels in stable intervals.
 - The release test passed in 23.13 s. It matched 30 English and 14 German words to their tiles, withheld or lacked evidence on five and assigned none to the wrong side. No wrong-side activity polls were observed. These observations come from two licensed source clips.
+
+## Release executable checks
+
+- Added optional verification of a supplied Small kit and explicit WAV/RGB inputs to the production runtime check. It uses disposable storage, rejects extra arguments, refuses to overwrite an existing report and never opens a capture device. The release script can run it on extracted ZIP and MSI files.
+- The release QA executable consumed 625 audio blocks and 250 frames, produced 38 English words including 31 attributed to a track, saved seven segments and verified exact reload with no audio file. Vulkan and DirectML both selected the Radeon. The first partial took 1.400 s and the first line 3.499 s. Three invalid command tests returned errors and preserved the original output file.
+- The updated extracted installer and portable binaries still need fresh release verification.
