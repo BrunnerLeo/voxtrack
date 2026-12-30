@@ -270,3 +270,9 @@
 - A full two hours in one German replay session delivered 450,000 audio blocks and 180,000 video frames, saved 14,400 words in 4,274 segments and reloaded the same transcript. No audio events, lost speech windows or incomplete writes were reported. Optional visual jobs or frames were replaced 44 times. The speech queue peaked at two and finished empty after a 695 ms drain.
 - The first partial took 1.536 s, first saved line 3.796 s, p95 word lag 5.7 s and maximum word lag 8.321 s. The working set peaked at 308 MiB. Mean tracking was 9.83 Hz, below target. Whole-system processor utilization averaged 93.15%. The test process consumed about 0.31 logical cores on average. These results apply to the real-time fixture, not an uninterrupted hardware recording.
 - Recorded the [checkpoint series](benchmarks/endurance-minutes.csv), the separate profile restart control and the extracted program checks. Next checks include held-out read speech, alternative detection rates and a longer two-person workload.
+
+## Held-out speech evaluation
+
+- The clean 8ce7800 checkout completed the full German and US English FLEURS test splits once using Small Q5 in Balanced mode with automatic language selection and Radeon Vulkan. There were 1,509 recordings, 33,282 reference words and 4.93 hours of read speech. No clips were skipped or empty. No final word had an invalid duration.
+- The [full test results](benchmarks/README.md#full-held-out-test-split) were 3,393 edits in 18,711 German words (18.13%) and 1,403 in 14,571 US English words (9.63%). The pooled rate was 14.41%. The German result was worse than the earlier development sample. The test data is excluded from further tuning.
+- The scorer checks final words independently of the camera and real-time pacing. The results cannot measure crosstalk or meeting speaker accuracy. Comparative testing of the desktop’s existing detection-rate settings and the two-person run are next.

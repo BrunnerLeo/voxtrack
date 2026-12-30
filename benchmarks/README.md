@@ -4,7 +4,7 @@ These are local measurements of VoxTrack 0.1.0. They describe the test machine a
 
 **On the Radeon 860M, start with Whisper Small Q5 in Balanced mode.** After capture began, the short German and English replays showed a first partial in 1.28–1.43 s and saved the first line in 3.45–3.70 s. Preparing the engine took an additional 1.65–6.56 s. On CPU alone, try Tiny. The first ten seconds of English speech on Small CPU required 24.11 s of extra work at stop.
 
-The two-hour German replay saved 14,400 words and ended with no audio events or lost speech windows. Face detection averaged **9.83 Hz**, below the 10 Hz target. The p95 word lag reached **5.7 s**. The first saved line took 3.80 s. Held-out speech scoring and a longer two-person test are still in progress.
+The two-hour German replay saved 14,400 words and ended with no audio events or lost speech windows. Face detection averaged **9.83 Hz**, below the 10 Hz target. The p95 word lag reached **5.7 s**. The first saved line took 3.80 s. On 1,509 held-out FLEURS recordings, the word error rate was **18.13% for German** and **9.63% for US English**. This measures read speech. A longer two-person test is pending.
 
 ## Test environment
 
@@ -13,7 +13,7 @@ The two-hour German replay saved 14,400 words and ended with no audio events or 
 - Benchmarks ran sequentially without other VoxTrack inference jobs during the timing sweep. Ordinary background activity was present. System CPU load includes other processes. A process working set does not include every driver or GPU allocation.
 - Only a short, expressly authorized capture check used the integrated webcam and microphone. It discarded input in memory. All model tests used the [documented licensed and generated inputs](../tests/README.md#inputs-and-credits). No test recording, personal data or transcript text is included with these results.
 
-The Windows packages, standard tests, native QA and scene checks used [revision 3e1e2bc](https://github.com/BrunnerLeo/voxtrack/tree/3e1e2bcd4bd1394280b0007647f808a5d35d2dc6). The timing and one-person replay runs used [8ce7800](https://github.com/BrunnerLeo/voxtrack/tree/8ce7800f4a85bfaab46288b3fafc7580a5b0b4da), which adds measurement code and reuses an existing build shell. Application code and dependency versions are identical. The development speech sample used [10d2bc9](https://github.com/BrunnerLeo/voxtrack/tree/10d2bc97d223719b377a3dce1e2ec09b1d1e95cd), with the same speech decoder and windowing policy. Hardware capture, desktop QA, model timings and engine replay are separate experiments. The [one-person replay checkpoints](endurance-minutes.csv) contain aggregate counters and timings.
+The Windows packages, standard tests, native QA and scene checks used [revision 3e1e2bc](https://github.com/BrunnerLeo/voxtrack/tree/3e1e2bcd4bd1394280b0007647f808a5d35d2dc6). The timing, one-person replay and held-out speech runs used [8ce7800](https://github.com/BrunnerLeo/voxtrack/tree/8ce7800f4a85bfaab46288b3fafc7580a5b0b4da), which adds measurement code and reuses an existing build shell. Application code and dependency versions are identical. The development speech sample used [10d2bc9](https://github.com/BrunnerLeo/voxtrack/tree/10d2bc97d223719b377a3dce1e2ec09b1d1e95cd), with the same speech decoder and windowing policy. The development Balanced run recorded a modified worktree. The reported held-out scores use the clean checkout. Hardware capture, desktop QA, model timings and engine replay are separate experiments. The [one-person replay checkpoints](endurance-minutes.csv) contain aggregate counters and timings.
 
 ## What the numbers mean
 
@@ -137,6 +137,17 @@ The original Low latency mode shortened the final encoder context. It had 383 Ge
 | Higher accuracy | 58 / 9.15% | 94 / 12.48% |
 
 The mode names describe decoder settings. Automatic language choice can vary between short windows. Higher accuracy uses a longer window and beam search, which can still produce more errors on individual inputs.
+
+### Full held-out test split
+
+After fixing the decoder and overlap settings, we evaluated all 1,509 recordings (4.93 hours) once with **Whisper Small Q5, Balanced, automatic language selection and Vulkan**. These recordings were separate from the development split. No rows were skipped. Every final word had a positive time interval.
+
+| Language | Clips | Reference words | Substitutions | Deletions | Insertions | Edits | WER |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| German | 862 | 18,711 | 2,063 | 278 | 1,052 | 3,393 | **18.13%** |
+| US English | 647 | 14,571 | 868 | 163 | 372 | 1,403 | **9.63%** |
+
+The pooled rate was 14.41% (4,796 edits across 33,282 reference words). All recordings produced text. Of 5,029 decoder calls, 4,848 returned the expected language. Individual recordings can require several calls. The wall time inside the scorer was 129.8 minutes. This offline measurement excludes real-time pacing, live partials, camera inference and speaker assignment. FLEURS uses read speech. Meeting crosstalk, accents, names and German compounds can have different error rates.
 
 ## Speaker checks
 
