@@ -323,6 +323,7 @@ impl Desktop {
         let p = self.theme;
         let area = column(area, 1000.);
         let live = self.run.is_some();
+        let safe = crate::startup::cpu_safe();
         let body = self.heading(
             ui,
             area,
@@ -428,20 +429,29 @@ impl Desktop {
                     ui,
                     p,
                     "Speech backend",
-                    "Automatic uses Vulkan when supported, then CPU.",
+                    if safe {
+                        "Restart normally to use the saved backend."
+                    } else if cfg!(feature = "vulkan") {
+                        "Automatic uses Vulkan when supported, then CPU."
+                    } else {
+                        "This build uses CPU speech inference."
+                    },
                 );
-                let mut speech = opts(&[(Backend::Auto, "Automatic"), (Backend::Cpu, "CPU")]);
-                if cfg!(feature = "vulkan") {
-                    speech.push((Backend::Accelerated, "Vulkan".into()));
-                }
-                if select(
+                if safe || !cfg!(feature = "vulkan") {
+                    let label = if safe { "CPU · Safe mode" } else { "CPU" };
+                    button(ui, p, r, "fixed-speech", ic::CPU, label, Kind::Disabled);
+                } else if select(
                     ui,
                     p,
                     r,
                     "whisper-backend",
                     "",
                     &mut self.cfg.speech,
-                    &speech,
+                    &opts(&[
+                        (Backend::Auto, "Automatic"),
+                        (Backend::Cpu, "CPU"),
+                        (Backend::Accelerated, "Vulkan"),
+                    ]),
                 ) {
                     self.cache.clear();
                     changed = true;
@@ -534,21 +544,32 @@ impl Desktop {
                     ui,
                     p,
                     "Vision backend",
-                    "ONNX models can fall back to CPU kernels.",
+                    if safe {
+                        "Restart normally to use the saved backend."
+                    } else if cfg!(windows) {
+                        "ONNX models can fall back to CPU kernels."
+                    } else {
+                        "This build uses CPU vision inference."
+                    },
                 );
-                changed |= select(
-                    ui,
-                    p,
-                    r,
-                    "vision",
-                    "",
-                    &mut self.cfg.vision,
-                    &opts(&[
-                        (Backend::Auto, "Automatic"),
-                        (Backend::Cpu, "CPU"),
-                        (Backend::Accelerated, "DirectML"),
-                    ]),
-                );
+                if safe || !cfg!(windows) {
+                    let label = if safe { "CPU · Safe mode" } else { "CPU" };
+                    button(ui, p, r, "fixed-vision", ic::CPU, label, Kind::Disabled);
+                } else {
+                    changed |= select(
+                        ui,
+                        p,
+                        r,
+                        "vision",
+                        "",
+                        &mut self.cfg.vision,
+                        &opts(&[
+                            (Backend::Auto, "Automatic"),
+                            (Backend::Cpu, "CPU"),
+                            (Backend::Accelerated, "DirectML"),
+                        ]),
+                    );
+                }
                 let r = row(
                     ui,
                     p,

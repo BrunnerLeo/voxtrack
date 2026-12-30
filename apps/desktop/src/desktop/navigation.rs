@@ -1,4 +1,21 @@
 use super::*;
+
+/// A queued job by itself is normal between capture and the decoder's next
+/// read. A full input window of compute plus waiting work is different.
+fn speech_warning(s: &Monitor) -> Option<&'static str> {
+    let m = &s.metrics;
+    if s.phase != Phase::Recording || !s.mic_ok {
+        return None;
+    }
+    if m.dropped_windows > 0 {
+        Some("Speech window lost")
+    } else if m.depth >= 2 || (m.depth > 0 && m.rtf >= 1.) {
+        Some("Transcript catching up")
+    } else {
+        None
+    }
+}
+
 impl Desktop {
     pub(super) fn navigation(&mut self, ui: &mut Ui, area: Rect) -> Rect {
         let p = self.theme;
@@ -143,10 +160,14 @@ impl Desktop {
                 p.muted
             },
         );
+        let warning =
+            speech_warning(&self.monitor).filter(|_| busy && !self.closing && !self.stopping);
         let status = if self.closing {
             "Closing safely"
         } else if self.stopping {
             "Finishing session"
+        } else if let Some(message) = warning {
+            message
         } else if busy {
             &self.monitor.message
         } else if self.transfer.is_some() {
@@ -158,10 +179,10 @@ impl Desktop {
         };
         single(
             ui,
-            rect(x + 17., y - 12., 193., 24.),
+            rect(x + 17., y - 12., if compact { 156. } else { 193. }, 24.),
             status,
             regular(12.),
-            p.dim,
+            if warning.is_some() { p.orange } else { p.dim },
         );
         x += if compact { 180. } else { 216. };
         let engine = if m.engine.is_empty() {
@@ -223,7 +244,11 @@ impl Desktop {
             "stats",
             ic::CHART_BAR,
             "Performance",
-            Kind::Plain,
+            if warning.is_some() {
+                Kind::Selected
+            } else {
+                Kind::Plain
+            },
         )
         .clicked()
         {
@@ -255,5 +280,34 @@ impl Desktop {
             p.muted,
         );
         rect(body.left(), top + h, body.width(), body.height() - h)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn speech_pressure_distinguishes_queued_work_from_lost_input() {
+        let mut status = Monitor {
+            phase: Phase::Recording,
+            mic_ok: true,
+            ..Default::default()
+        };
+        status.metrics.depth = 1;
+        assert_eq!(speech_warning(&status), None);
+        status.metrics.rtf = 1.15;
+        assert_eq!(speech_warning(&status), Some("Transcript catching up"));
+        status.metrics.rtf = 0.1;
+        status.metrics.depth = 2;
+        assert_eq!(speech_warning(&status), Some("Transcript catching up"));
+        status.metrics.depth = 0;
+        assert_eq!(speech_warning(&status), None);
+        status.metrics.dropped_windows = 1;
+        assert_eq!(speech_warning(&status), Some("Speech window lost"));
+        status.mic_ok = false;
+        assert_eq!(speech_warning(&status), None);
+        status.phase = Phase::Stopped;
+        status.mic_ok = true;
+        assert_eq!(speech_warning(&status), None);
     }
 }

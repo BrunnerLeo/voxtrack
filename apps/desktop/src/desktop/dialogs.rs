@@ -230,8 +230,11 @@ impl Desktop {
                 details(
                     ui,
                     p,
-                    "Speech queue · peak",
-                    &format!("{}   ·   {}", m.depth, m.peak_depth),
+                    "Queue · peak · merged",
+                    &format!(
+                        "{}   ·   {}   ·   {}",
+                        m.depth, m.peak_depth, m.merged_windows
+                    ),
                 );
                 details(
                     ui,
@@ -246,7 +249,19 @@ impl Desktop {
                 body(
                     ui,
                     p,
-                    "Word lag runs from speech to autosave. The real-time factor compares one decode with its audio length. Watch the queue for delays.",
+                    if m.dropped_windows > 0 {
+                        "Speech was lost when the queue filled. Review the saved lines for gaps. Select a smaller model for the next recording."
+                    } else if m.depth >= 2
+                        || m.peak_depth >= 3
+                        || m.merged_windows > 0
+                        || m.rtf >= 1.
+                    {
+                        "The decoder has fallen behind. Stop normally to save queued speech. For the next session, try Base or Tiny and lower vision frequency."
+                    } else if m.dropped_audio > 0 {
+                        "The audio device reported missing data or a timing problem. Check the recording for gaps and review the microphone connection."
+                    } else {
+                        "Word lag runs from speech to autosave. The real-time factor compares one decode with its audio length. Watch the queue for delays."
+                    },
                 );
                 *close = actions(ui, p, close, "Close", Kind::Subtle);
             }

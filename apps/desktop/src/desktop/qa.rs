@@ -38,7 +38,9 @@ impl Review {
             stem,
             width: 640,
             height: 360,
-            repeats: 1,
+            // The CPU-only Small pipeline can take most of the first clip
+            // to save a line. Leave time to interact with a live face.
+            repeats: if crate::startup::cpu_safe() { 2 } else { 1 },
         };
         let static_only = env::var_os("VOXTRACK_QA_STATIC").is_some();
         if !static_only {
@@ -50,7 +52,7 @@ impl Review {
             replay: Some(replay),
             dir,
             index: 0,
-            deadline: Instant::now() + Duration::from_secs(90),
+            deadline: Instant::now() + Duration::from_secs(180),
             due: Instant::now() + Duration::from_millis(450),
             done: Arc::new(AtomicBool::new(true)),
             static_only,
