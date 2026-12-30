@@ -1,6 +1,8 @@
 //! A wall-clock benchmark using the same workers as the desktop with explicit fixtures.
 //! Input: VOXTRACK_MODELS and a stem for matching 16k mono WAV and 640×360 RGB24 @25 files.
 #![recursion_limit = "256"]
+#[path = "../../../benchmarks/turns.rs"]
+mod turns;
 use anyhow::{Context, Result, ensure};
 use common::{Backend, Quality};
 use engine::{Cache, Engine, Phase, Replay, Settings};
@@ -28,6 +30,17 @@ fn main() -> Result<()> {
         "balanced" => Quality::Balanced,
         "accurate" => Quality::Accurate,
         _ => anyhow::bail!("Choose fast, balanced or accurate"),
+    };
+    let mut meeting = match args.next().as_deref() {
+        Some("meeting") => {
+            ensure!(
+                hound::WavReader::open(stem.with_extension("wav"))?.duration() == 960_000,
+                "Meeting fixture must last exactly one minute"
+            );
+            Some(turns::Meeting::default())
+        }
+        None => None,
+        _ => anyhow::bail!("Unexpected replay argument"),
     };
     ensure!(args.next().is_none(), "Unexpected replay argument");
     let run = Replay {
@@ -89,6 +102,9 @@ fn main() -> Result<()> {
     while !e.is_done() {
         let s = e.monitor();
         let m = &s.metrics;
+        if let Some(meeting) = &mut meeting {
+            meeting.observe(&s);
+        }
         if s.phase == Phase::Recording {
             live.get_or_insert(now.elapsed().as_millis());
         }
@@ -163,7 +179,7 @@ fn main() -> Result<()> {
         rows.iter().flat_map(|s| &s.words).all(|w| w.end > w.start),
         "Empty word interval"
     );
-    let report = json!({
+    let mut report = json!({
         "wall_ms": wall_ms,
         "startup_ms": live,
         "drain_ms": m.drain_ms,
@@ -207,6 +223,9 @@ fn main() -> Result<()> {
         "mode": mode,
         "repeats": repeats
     });
+    if let Some(meeting) = meeting {
+        report["turns"] = serde_json::to_value(meeting.score(&rows, repeats)?)?;
+    }
     println!("{report}");
     ensure!(
         words > 0

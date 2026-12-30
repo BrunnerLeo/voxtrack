@@ -5,6 +5,7 @@ param(
     [string] $Folder = (Join-Path $env:LOCALAPPDATA 'VoxTrackBuild\media'),
     [string] $FFmpeg = 'ffmpeg.exe',
     [switch] $Download,
+    [switch] $Meeting,
     [switch] $TestCompetition
 )
 $ErrorActionPreference = 'Stop'
@@ -37,6 +38,24 @@ function ConvertTo-VoxFixture([string] $Lang, [int] $Start, [string] $Stem) {
 foreach ($lang in @('de','en')) {
     ConvertTo-VoxFixture $lang 9 (Join-Path $Folder $lang)
 }
+if ($Meeting) {
+    # Two fixed tiles over one minute. Keep the inactive face still. Each
+    # soundtrack has its own one-second trailing pause, including at the seam.
+    $stem = Join-Path $Folder 'meeting'
+    # Rebuild timestamps after padding. Some FFmpeg versions carry the
+    # pre-trim end timestamp into a padded sequence and drop frames at the join.
+    $filter = @(
+        '[0:v]fps=25,scale=640:360,crop=320:360:160:0,trim=end_frame=1200,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=300,setpts=N[left]',
+        '[1:v]fps=25,scale=640:360,crop=320:360:160:0,trim=end_frame=250,setpts=PTS-STARTPTS,tpad=start_mode=clone:start=1225:stop_mode=clone:stop=25,setpts=N[right]',
+        '[left][right]hstack=inputs=2[v]',
+        '[0:a]aresample=16000,atrim=end_sample=768000,asetpts=PTS-STARTPTS,apad=whole_len=784000[first]',
+        '[1:a]aresample=16000,atrim=end_sample=160000,asetpts=PTS-STARTPTS,apad=whole_len=176000[second]',
+        '[first][second]concat=n=2:v=0:a=1[a]'
+    ) -join ';'
+    & $FFmpeg -nostdin -loglevel error -y -ss 20 -i "$Folder\en.webm" -ss 4 -i "$Folder\de.webm" -filter_complex $filter -map '[a]' -ar 16000 -ac 1 -c:a pcm_s16le "$stem.wav" -map '[v]' -f rawvideo -pix_fmt rgb24 "$stem.rgb"
+    if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath "$stem.rgb").Length -ne 1036800000) { throw 'Unexpected meeting fixture.' }
+}
+
 Write-Host "Use VOXTRACK_FIXTURES=$Folder for replay tests."
 
 if ($TestCompetition) {

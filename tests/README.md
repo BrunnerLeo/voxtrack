@@ -22,7 +22,7 @@ cargo test --frozen --release -p engine --features vulkan --test scenes -- --ign
 .\tests\desktop.ps1 -Compact -Profiles
 ```
 
-Use a dedicated fixture directory. The script checks source hashes, then regenerates `en.rgb`, `en.wav`, `de.rgb` and `de.wav` there. Omit `-Download` when the originals are already present. The published video sources are trimmed from 9 to 19 seconds, converted to RGB24 at 640×360 and 25 FPS, and paired with 16 kHz mono PCM. Test composites use crops, frozen frames, different lighting, digital silence, generated white noise, alternating audio and a two-input mix. Composites and test identities live in temporary directories. The scripts do not publish audio, video, screenshots, names or embeddings.
+Use a dedicated fixture directory. The script checks source hashes, then regenerates `en.rgb`, `en.wav`, `de.rgb` and `de.wav` there. Omit `-Download` when the originals are already present. The published video sources are trimmed from 9 to 19 seconds, converted to RGB24 at 640×360 and 25 FPS, and paired with 16 kHz mono PCM. Test composites use crops, frozen frames, different lighting, digital silence, generated white noise, alternating audio and a two-input mix. The standard scene composites and test identities live in temporary directories. The optional one-minute benchmark composite stays in the dedicated fixture directory. The scripts do not publish audio, video, screenshots, names or embeddings.
 
 ## Inputs and credits
 
@@ -55,6 +55,20 @@ The standard suite includes a 21-second test with two moving tiles. The extra co
 | English 125–135 | German 9–19 |
 
 The second case deliberately shows the same person twice at different times. The slots keep their original filenames. Every case plays the left audio, pauses for a second, then repeats the moving tiles with only the right audio. It excludes the first 1.35 s and the handover from 9.9 to 12.2 s, requires at least twelve scored words, forbids wrong-side labels, and counts unassigned or unobserved tracks separately. The silent side must be highlighted in less than a quarter of stable monitor polls and highlighted alone in less than 5%. An ambiguous clip can pass with all words withheld. Positive coverage is required separately for ordinary turn taking. These related excerpts are development controls, not an independent population benchmark.
+
+## Repeated two-person session
+
+The `-Meeting` option adds `meeting.wav` and `meeting.rgb` to the dedicated fixture folder, using about 1.04 GB. The normal controls above still use their ten-second extracts. This longer fixture uses the same credited sources and leaves the listener's tile still. Each minute it plays 48 seconds of English on the left (source 20–68 s), waits one second, plays ten seconds of German on the right (source 4–14 s) and waits one second. The camera input is a single 640 × 360 view at 25 FPS.
+
+```powershell
+.\tests\fixtures.ps1 -Folder $env:VOXTRACK_FIXTURES -FFmpeg ffmpeg.exe -Meeting
+cargo test --frozen --release -p engine --example replay
+.\benchmarks\run.ps1 -Suite Meeting -Vision gpu -Mode fast -Repeats 1
+```
+
+For two hours of continuous real-time load, use `-Repeats 120`. Each minute must deliver 3,750 audio blocks and 1,500 video frames. The [scorer](../benchmarks/turns.rs) observes temporary track positions during recording. It scores saved words by midpoint in [1.35, 47.90) seconds on the left and [50.20, 58.90) seconds on the right, excluding turn boundaries. Each stable word has one outcome. A track confined to a single tile is correct or on the wrong side. A track seen on both sides is unsafe. A track absent from the polls is unobserved. A word with no track is withheld. The report also counts the minutes in which each side received any words and at least one correct label. These are counts of the engine’s recognized words, without a reference transcript or a check for missed speech.
+
+The runner requires observations on both sides, at least one correct label on each side, complete word accounting, complete capture and normal shutdown. Inspect all outcomes, including errors. A completed load test alone cannot establish attribution accuracy. Repeated inputs are correlated. Independent speakers, interruptions and listener movement would change the task.
 
 ## Speech accuracy controls
 

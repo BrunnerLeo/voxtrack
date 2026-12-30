@@ -3,7 +3,7 @@
 # Explicit local inputs only. No downloads, device access or user databases.
 [CmdletBinding()]
 param(
-    [ValidateSet('Timings','Prompts','Corpus','Endurance','Replay','Vision')]
+    [ValidateSet('Timings','Prompts','Corpus','Endurance','Replay','Vision','Meeting')]
     [string] $Suite = 'Timings',
     [string] $Output = (Join-Path ([IO.Path]::GetTempPath()) ('VoxTrack-bench-' + [guid]::NewGuid().ToString('N'))),
     [ValidateSet('tiny','base','small','medium','large-v3-turbo')]
@@ -25,10 +25,11 @@ param(
     [switch] $SkipBuild
 )
 $ErrorActionPreference = 'Stop'
+if ($Suite -eq 'Meeting' -and -not $PSBoundParameters.ContainsKey('Repeats')) { $Repeats = 120 }
 if ($Mode -eq 'clip' -and $Suite -ne 'Corpus') { throw 'Clip mode requires the Corpus suite.' }
 if (-not $env:CARGO_TARGET_DIR) { throw 'Dot-source scripts/env.ps1 first.' }
 if (-not $env:VOXTRACK_MODELS) { throw 'Set VOXTRACK_MODELS to a verified catalog model folder.' }
-if ($Suite -in @('Timings','Endurance','Replay','Vision') -and -not $env:VOXTRACK_FIXTURES) {
+if ($Suite -in @('Timings','Endurance','Replay','Vision','Meeting') -and -not $env:VOXTRACK_FIXTURES) {
     throw 'Set VOXTRACK_FIXTURES to the licensed test inputs. See tests/README.md.'
 }
 if ($Suite -eq 'Corpus' -and -not $env:VOXTRACK_FLEURS) { throw 'Prepare the selected split with tests/fleurs.ps1.' }
@@ -63,8 +64,19 @@ function Invoke-VoxMeasurement {
             }
             $count = [int] $Parameters[2]
             if ($s.mode -ne $Mode -or $s.model -ne $Model -or $s.repeats -ne $count) { throw 'Replay settings did not match.' }
-            if ($s.audio_frames -ne (625 * $count) -or $s.camera_frames -ne (250 * $count)) {
-                throw 'Replay did not deliver the expected ten-second input in full.'
+            $blocks = if ($Suite -eq 'Meeting') { 6 * $count } else { $count }
+            if ($s.audio_frames -ne (625 * $blocks) -or $s.camera_frames -ne (250 * $blocks)) {
+                throw 'Replay did not deliver the expected input in full.'
+            }
+            if ($Suite -eq 'Meeting') {
+                $t = $s.turns
+                if (-not $t.polls -or -not $t.both_visible -or $t.correct.Count -ne 2) { throw 'No two-person measurements.' }
+                $total = $t.excluded
+                foreach ($outcome in @('correct','wrong_side','crossed','unseen','withheld')) {
+                    $total += $t.$outcome[0] + $t.$outcome[1]
+                }
+                if ($total -ne $s.words) { throw 'Incomplete word accounting.' }
+                if (-not $t.correct[0] -or -not $t.correct[1]) { throw 'Missing word attribution for a turn.' }
             }
         }
         if ($Program -eq 'streaming' -and ($rows.Count -ne 6 -or ($rows | Where-Object backend -ne $Backend))) {
@@ -103,7 +115,7 @@ try {
         language = if ($Suite -in @('Corpus','Prompts')) { $Language } else { 'auto' }
         split = if ($Suite -eq 'Corpus') { $Split }
         limit = if ($Suite -eq 'Corpus') { $Limit }
-        repeats = if ($Suite -eq 'Endurance') { $Repeats } elseif ($Suite -in @('Replay','Timings')) { 1 }
+        repeats = if ($Suite -in @('Endurance','Meeting')) { $Repeats } elseif ($Suite -in @('Replay','Timings')) { 1 }
         speech = $Backend
         vision = $Vision
         prebuilt = [bool]$SkipBuild
@@ -134,6 +146,9 @@ try {
         foreach ($locale in $locales) {
             Invoke-VoxMeasurement replay "replay-$locale" @("$media\$locale", $Model, $count, $Mode)
         }
+    }
+    if ($Suite -eq 'Meeting') {
+        Invoke-VoxMeasurement replay 'replay-meeting' @("$media\meeting", $Model, $Repeats, $Mode, 'meeting')
     }
     if ($Suite -eq 'Prompts') {
         Invoke-VoxMeasurement streaming prompts @($Model, $Backend, 'all')
