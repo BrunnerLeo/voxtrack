@@ -37,3 +37,26 @@ Use a dedicated fixture directory. The script checks source hashes, then regener
 - Off-camera speech requires usable visual evidence. Dark frames must yield unknown attribution. Silent mouth movement and synthetic noise must produce no final text or highlighted speakers.
 - The QA build injects egui events into its own window, imports a selected kit from disk and transitions from preview to recording. It exercises temporary naming, the performance dialog, autosave, history, selection, editing, search and export options. The script prints the location of local screenshots, model copies, test database and `result.json`. Keep this folder private and discard it after inspection. Use `-StaticOnly` for setup pages without model files. `-Cpu` runs a CPU build. The QA feature is excluded from distribution.
 - See [benchmarks](../benchmarks/README.md) for timings and a real-time endurance run. Capture hardware must only be exercised with permission. The optional device-check example requires an explicit consent flag and is not part of the automatic suite.
+
+## Speech accuracy controls
+
+The [synthetic prompts](synthetic-speech.ps1) are original sentences. This optional helper sends them to Windows SAPI voices Hedda and Zira using a file stream. It writes 16 kHz PCM and reference text only to the selected test directory. `streaming` replays the WAV through the audio-only engine in real time, checks for lost speech windows and overlapping lines, then scores the final words. Set `VOXTRACK_REFERENCE_FIXED` to use the prompt language. Leave it unset for automatic detection.
+
+```powershell
+$env:VOXTRACK_REFERENCE_DIR = "$env:LOCALAPPDATA\VoxTrackBuild\synthetic"
+.\tests\synthetic-speech.ps1 -Folder $env:VOXTRACK_REFERENCE_DIR
+cargo run --frozen --release -p engine --features vulkan --example streaming -- small vulkan all
+cargo test --frozen --release -p engine --example streaming --example corpus
+```
+
+For human speech, [FLEURS](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd) by Conneau et al. is available under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the [paper](https://arxiv.org/abs/2205.12446) for collection and evaluation details. The optional helper checks published files from the German and US English splits and extracts the WAVs locally. Use a dedicated test folder with several gigabytes free. The first run with `-Download` fetches about 399 MB for development or 860 MB for test. Omit the flag for offline use. The recordings and reference text are excluded from distribution.
+
+```powershell
+$env:VOXTRACK_FLEURS = "$env:LOCALAPPDATA\VoxTrackBuild\fleurs"
+.\tests\fleurs.ps1 -Split dev -Download
+cargo run --frozen --release -p engine --features vulkan --example corpus -- small vulkan balanced dev 32 auto
+```
+
+The arguments are the catalog model ID, CPU or Vulkan backend (`cpu` or `vulkan`), mode (`fast`, `balanced`, `accurate` or `clip`), split (`dev` or `test`), per-language row limit and language policy (`auto` or `fixed`). Limit zero uses all rows. A positive limit samples every ⌊N × i / limit⌋ row for i from zero through limit − 1. When the limit exceeds N all rows are used.
+
+Each row starts with a fresh VAD and stitcher. The benchmark uses the actual 16 kHz float waveform and decodes final windows without real-time sleeps or partials. The `clip` comparison bypasses VAD, treats each file as a single utterance and counts excluded clips above Whisper’s 30 s limit separately. Metrics use the normalized transcript in column four of the original TSV. Both reference and prediction are lowercased and split on non-alphanumeric characters. Word error rate is the sum of word edit distances divided by the sum of reference word counts. Punctuation, spacing and numeric presentation affect the result. No transcript text is printed. This is a VoxTrack regression benchmark on read speech. It uses its own normalization and should not be ranked against published benchmark scores.

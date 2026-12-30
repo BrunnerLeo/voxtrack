@@ -130,3 +130,9 @@
 
 - The desktop now reserves its active storage folder. A lock conflict or inaccessible folder opens a recovery view with retry and alternate-folder options. Invalid settings no longer silently reset storage. A failed retention pass is reported separately so history stays accessible. Stale history requests cannot replace a different open document after a folder switch.
 - Verified exclusive access and release on temporary folders. Native QA deliberately held a second lock, clicked Try again after release and completed the full preview, record, edit and export-dialog flow. Both compact and regular layouts passed, including a storage path containing spaces, German and Japanese characters. Release Clippy passed.
+
+## Human speech baseline
+
+- The opt-in FLEURS evaluator verifies CC BY 4.0 sources, then scores final words from real development or test utterances. No predictions or source text are written to logs. Development and held-out test splits are kept separate.
+- A systematic 32-row sample per development language produced 186 edits in 634 German words (29.3%) and 177 in 753 US English words (23.5%) with Small Q5 Vulkan, balanced windowing and automatic language. Five word intervals collapsed to zero at a clip limit. These preliminary results motivate improving segmentation and overlap handling before testing on the held-out split.
+- Both download and offline checks passed for the dev and test archives. Release Clippy passed for the new example.

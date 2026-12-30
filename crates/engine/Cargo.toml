@@ -43,3 +43,7 @@ path = "../../tests/scenes.rs"
 [[example]]
 name = "streaming"
 path = "../../benchmarks/streaming.rs"
+
+[[example]]
+name = "corpus"
+path = "../../benchmarks/corpus.rs"
