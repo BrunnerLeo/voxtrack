@@ -147,3 +147,8 @@
 
 - Balanced retains 2.912 s of speech after a hard cut. The next decode can revise a cut-off word and match the last committed words even when the new audio begins mid-phrase. A pause or stop releases pending text without starting an empty inference. Word timestamps are repaired backwards inside the audio bounds.
 - 61 release tests passed with Clippy warnings denied. The 32-row FLEURS development samples were decoded on the same Radeon with automatic language detection and Whisper Small Q5. The previous code reproduced 186 German and 177 English edits. The updated path had 71/634 German edits (11.2%) and 147/753 US English edits (19.5%) with no nonpositive word intervals. This is a development comparison. The unseen split and real-time checks remain pending.
+
+## Speech error diagnostics
+
+- Added separate word edit counts to the clip, streaming and FLEURS evaluators. Optional diagnostics use row numbers, language, timings and word counts. Both benchmark test targets passed edit accounting, empty input, Unicode and symmetry checks. Release Clippy passed.
+- A longer lookback trial did not improve the systematic development sample. The diagnostics revealed that 39 missing words came from one very quiet English recording. Only 688 ms of that file cleared the original energy gate despite a speech decision over 10.4 s. The next comparison isolates the energy gate.

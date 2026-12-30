@@ -20,6 +20,9 @@ use transcription::{Recognizer, Stitcher, Window, Windowing, text};
 struct Total {
     reference: u64,
     edits: u64,
+    substitutions: u64,
+    deletions: u64,
+    insertions: u64,
     hypothesis: u64,
     samples: u64,
     decoded: u64,
@@ -98,6 +101,7 @@ fn main() -> Result<()> {
     };
     let lib = Library::new(env::var_os("VOXTRACK_MODELS").context("Set VOXTRACK_MODELS")?);
     let root = PathBuf::from(env::var_os("VOXTRACK_FLEURS").context("Set VOXTRACK_FLEURS")?);
+    let details = env::var_os("VOXTRACK_CORPUS_DETAILS").is_some();
     let mut rec = Recognizer::load(&lib.verified(&key)?, backend)?;
     ensure!(rec.backend() == backend, "Requested backend unavailable");
     for (locale, expected) in [("de_de", Language::German), ("en_us", Language::English)] {
@@ -131,6 +135,7 @@ fn main() -> Result<()> {
             };
             let mut stitched = Stitcher::default();
             let mut words = vec![];
+            let mut stats = vec![];
             for win in candidates {
                 if win.release() {
                     words.extend(stitched.consume(&win, Vec::new()));
@@ -142,7 +147,19 @@ fn main() -> Result<()> {
                 total.decoded += 1;
                 total.matching_language +=
                     u64::from(Some(decoded.language.as_str()) == expected.code());
-                words.extend(stitched.consume(&win, decoded.words));
+                let raw = decoded.words.len();
+                let result = stitched.consume(&win, decoded.words);
+                if details {
+                    stats.push(json!([
+                        win.start,
+                        win.end(),
+                        decoded.language,
+                        raw,
+                        result.len(),
+                        stitched.pending().len()
+                    ]));
+                }
+                words.extend(result);
             }
             ensure!(rec.backend() == backend, "Backend changed during benchmark");
             ensure!(
@@ -155,6 +172,15 @@ fn main() -> Result<()> {
             total.reference += count("reference");
             total.hypothesis += count("hypothesis");
             total.edits += count("edits");
+            total.substitutions += count("substitutions");
+            total.insertions += count("insertions");
+            total.deletions += count("deletions");
+            if details {
+                eprintln!(
+                    "{}",
+                    json!({"locale":locale,"row":idx,"windows":stats,"score":score})
+                );
+            }
             total.empty += usize::from(words.is_empty());
             total.rows += 1;
             total.samples += pcm.len() as u64;
@@ -179,6 +205,7 @@ fn main() -> Result<()> {
                 "decodes":total.decoded,"language_hits":total.matching_language,"audio_s":duration,
                 "decode_s":total.compute,"wall_s":start.elapsed().as_secs_f64(),"decode_rtf":total.compute/duration,
                 "nonpositive_words":total.nonpositive_words,"reference":total.reference,"hypothesis":total.hypothesis,
+                "deletions":total.deletions,"insertions":total.insertions,"substitutions":total.substitutions,
                 "edits":total.edits,"wer":total.edits as f64/total.reference as f64
             })
         );
