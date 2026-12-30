@@ -193,3 +193,9 @@
 - Added optional verification of a supplied Small kit and explicit WAV/RGB inputs to the production runtime check. It uses disposable storage, rejects extra arguments, refuses to overwrite an existing report and never opens a capture device. The release script can run it on extracted ZIP and MSI files.
 - The release QA executable consumed 625 audio blocks and 250 frames, produced 38 English words including 31 attributed to a track, saved seven segments and verified exact reload with no audio file. Vulkan and DirectML both selected the Radeon. The first partial took 1.400 s and the first line 3.499 s. Three invalid command tests returned errors and preserved the original output file.
 - The updated extracted installer and portable binaries still need fresh release verification.
+
+## Tracking under load
+
+- Aligned detector and active speaker scheduling to capture time, including mode changes and long frame gaps. Load shedding now respects a user setting below 2.5 Hz. AV evidence checks the actual most recent successful detector time.
+- A detector error invalidates pending enrollment, temporary assignments and crops while keeping the camera preview available. Missing or stale detections cannot establish an empty room. A camera disconnect additionally resets the device state.
+- All 12 engine unit tests passed, including new rate and interrupted tracking cases. Release Clippy passed. Full licensed scenes will be repeated before release.

@@ -196,6 +196,25 @@ impl Shared {
     fn congested(&self, at: Ms) -> bool {
         at < self.defer_until.load(Ordering::Relaxed)
     }
+    // Clear identity state before another frame can be selected. A failed
+    // detector still allows a live preview, unlike a disconnected camera.
+    fn lose_view(&self, disconnected: bool) {
+        let mut ids = self.identities.lock();
+        ids.manual.clear();
+        ids.revision += 1;
+        if ids.enrollment.take().is_some() {
+            self.warn("Enrollment cancelled because face tracking was interrupted.");
+        }
+        let mut s = self.monitor.write();
+        s.enrollment = None;
+        s.faces.clear();
+        if disconnected {
+            s.camera_ok = false;
+            if s.session.is_none() {
+                s.message = "Reconnecting camera".into();
+            }
+        }
+    }
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Acquire)
     }

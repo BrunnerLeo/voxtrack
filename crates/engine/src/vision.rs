@@ -239,6 +239,42 @@ fn enrollment(
     }
 }
 
+/// Keep a time-based cadence on cameras whose frame rate is not a multiple
+/// of the requested inference rate. A delayed camera never creates catch-up
+/// bursts. A slower rate starts from the last real call immediately.
+#[derive(Default)]
+struct Cadence {
+    next: Ms,
+    previous: Option<(Ms, Ms)>,
+}
+impl Cadence {
+    fn due(&mut self, now: Ms, step: Ms) -> bool {
+        if let Some((last, prior_step)) = self.previous
+            && prior_step != step
+        {
+            self.next = last.saturating_add(step);
+            self.previous = Some((last, step));
+        }
+        if now < self.next {
+            return false;
+        }
+        self.next = if self.previous.is_none() || now - self.next >= step {
+            now.saturating_add(step)
+        } else {
+            self.next.saturating_add(step)
+        };
+        self.previous = Some((now, step));
+        true
+    }
+}
+
+fn speaker_interval(hz: u32, pressure: bool) -> Ms {
+    (1000 / u64::from(hz)).max(if pressure { 400 } else { 0 })
+}
+fn fresh_detection(last: Option<Ms>, now: Ms) -> bool {
+    last.is_some_and(|t| t <= now && now - t <= 180)
+}
+
 pub(super) fn track(
     cfg: &Settings,
     shared: &Shared,
@@ -252,8 +288,9 @@ pub(super) fn track(
     let mut visible = Vec::new();
     let mut memory: HashMap<TrackId, Memory> = HashMap::new();
     let mut last_revision = 0;
-    let mut next_detection = 0;
-    let mut last_av = 0;
+    let mut detection = Cadence::default();
+    let mut speaker = Cadence::default();
+    let mut last_detection = None;
     let mut warned = false;
     while !shared.stopped() {
         let Some(frame) = input.pop() else {
@@ -267,16 +304,8 @@ pub(super) fn track(
         } else {
             cfg.detection_hz
         };
-        let detect = at >= next_detection;
+        let detect = detection.due(at, 1000 / u64::from(hz));
         if detect {
-            // Carry deadline phase across capture intervals. Rounding each period
-            // up to a frame would turn 12 Hz into 8.33 Hz on a 25 FPS source.
-            let step = 1000 / u64::from(hz);
-            next_detection = if at - next_detection >= step {
-                at + step
-            } else {
-                next_detection + step
-            };
             let start = Instant::now();
             let detections = match detector.detect(&frame, 0.75) {
                 Ok(d) => d,
@@ -285,11 +314,17 @@ pub(super) fn track(
                         shared.warn(format!("Face tracking unavailable. {e:#}"));
                         warned = true;
                     }
-                    shared.monitor.write().faces.clear();
+                    // Detection failed. An empty list here is not evidence
+                    // of an empty room. Invalidate labels and sampled crops.
+                    last_detection = None;
+                    tracker.update(at, &[]);
                     visible.clear();
+                    memory.clear();
+                    shared.lose_view(false);
                     continue;
                 }
             };
+            last_detection = Some(at);
             shared.detect_count.fetch_add(1, Ordering::Relaxed);
             {
                 let mut s = shared.monitor.write();
@@ -333,14 +368,8 @@ pub(super) fn track(
             projected = Tracker::projected(&visible, at);
             &projected
         };
-        let do_av = use_av
-            && at >= 1015
-            && at.saturating_sub(last_av)
-                >= (if pressure {
-                    400
-                } else {
-                    1000 / u64::from(cfg.speaker_hz)
-                });
+        let do_av =
+            use_av && at >= 1015 && speaker.due(at, speaker_interval(cfg.speaker_hz, pressure));
         let mut signals = Vec::with_capacity(tracks.len());
         let mut encoded = 0;
         for t in tracks {
@@ -429,11 +458,7 @@ pub(super) fn track(
             }
         }
         if do_av {
-            last_av = at;
-            let usable = usable_view(&frame)
-                && (detect
-                    || at.saturating_sub(next_detection.saturating_sub(1000 / u64::from(hz)))
-                        <= 180);
+            let usable = fresh_detection(last_detection, at) && usable_view(&frame);
             if jobs
                 .force_push(Job {
                     at,
@@ -671,6 +696,58 @@ mod tests {
         engine.shared.monitor.write().camera_ok = false;
         assert!(engine.enroll(1, 980, None, "Example", true).is_err());
     }
+    #[test]
+    fn inference_cadence_keeps_phase_and_handles_gaps_and_rate_changes() {
+        for (fps, requests) in [(25, 12), (30, 12), (25, 5), (30, 5), (30, 8)] {
+            let mut cadence = Cadence::default();
+            let calls = (0..(fps * 10))
+                .filter(|frame| cadence.due(frame * 1000 / fps, 1000 / requests))
+                .count();
+            assert!(calls.abs_diff(requests as usize * 10) <= 1);
+        }
+        let mut cadence = Cadence::default();
+        assert!(cadence.due(1015, 200));
+        assert!(!cadence.due(1215, 400));
+        assert!(cadence.due(1415, 400));
+        assert!(!cadence.due(1500, 200));
+        assert!(cadence.due(1615, 200));
+        assert!(cadence.due(6500, 200));
+        assert!(!cadence.due(6510, 200));
+        assert!(cadence.due(6700, 200));
+        for hz in 1..=12 {
+            assert!(speaker_interval(hz, true) >= speaker_interval(hz, false));
+        }
+    }
+
+    #[test]
+    fn detector_failure_invalidates_identity_without_turning_off_preview() {
+        let engine = Engine {
+            shared: Arc::new(Shared::new(&Settings::default())),
+            worker: None,
+        };
+        {
+            let mut s = engine.shared.monitor.write();
+            s.camera_ok = true;
+            s.elapsed = 1000;
+            s.metrics.encoder = "CPU".into();
+            s.faces.push(face(120, 970));
+        }
+        engine.correct_face(1, 120, Assignment::Unnamed).unwrap();
+        engine.enroll(1, 120, None, "Example", true).unwrap();
+        engine.shared.lose_view(false);
+        let s = engine.monitor();
+        assert!(s.camera_ok && s.faces.is_empty() && s.enrollment.is_none());
+        assert!(engine.shared.identities.lock().manual.is_empty());
+        assert!(engine.shared.identities.lock().enrollment.is_none());
+        assert!(!fresh_detection(None, 800));
+        assert!(!fresh_detection(Some(900), 859));
+        assert!(fresh_detection(Some(900), 1080));
+        assert!(!fresh_detection(Some(900), 1081));
+        engine.shared.lose_view(true);
+        assert!(!engine.monitor().camera_ok);
+        assert_eq!(engine.monitor().message, "Reconnecting camera");
+    }
+
     #[test]
     fn exposure_gate_rejects_dark_or_blown_out_view() {
         for (shade, usable) in [(0, false), (17, false), (105, true), (255, false)] {

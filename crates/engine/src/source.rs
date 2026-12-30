@@ -125,22 +125,8 @@ pub(super) fn camera(
                 shared.warn(format!("Camera unavailable. Retrying. {e:#}"));
                 warned = true;
             }
-            {
-                let _ = queue.pop();
-                let mut ids = shared.identities.lock();
-                ids.manual.clear();
-                ids.revision += 1;
-                if ids.enrollment.take().is_some() {
-                    shared.warn("Enrollment cancelled because the camera disconnected.");
-                }
-                let mut s = shared.monitor.write();
-                s.enrollment = None;
-                s.camera_ok = false;
-                s.faces.clear();
-                if s.session.is_none() {
-                    s.message = "Reconnecting camera".into();
-                }
-            }
+            let _ = queue.pop();
+            shared.lose_view(true);
             *shared.preview.lock() = None;
             until(clock, clock.now() + 2500, shared);
         }
