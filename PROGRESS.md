@@ -142,3 +142,8 @@
 - A later hardware probe listed an additional Quadro P400 before the Radeon 860M in Vulkan. GPU indices cannot be shared across providers. The app now prefers the target Radeon in each provider's own list, otherwise retaining the provider default. DXGI enumeration supplies the DirectML ID. CPU-safe mode skips accelerated inference.
 - Release Clippy and 58 active tests passed. In a two-adapter setup, the startup check selected the Radeon 860M for DirectML and 25 valid outputs. Whisper Small loaded and decoded both ten-second fixtures using the Radeon Vulkan selection. Performance and diagnostic reports now include the adapter names.
 - The initial two-hour background replay was interrupted by a host session change. 66 minutes of complete checkpoints preceded the interruption. No completed two-hour result follows from that run. A new endurance run on the updated engine is pending.
+
+## Streaming boundaries
+
+- Balanced retains 2.912 s of speech after a hard cut. The next decode can revise a cut-off word and match the last committed words even when the new audio begins mid-phrase. A pause or stop releases pending text without starting an empty inference. Word timestamps are repaired backwards inside the audio bounds.
+- 61 release tests passed with Clippy warnings denied. The 32-row FLEURS development samples were decoded on the same Radeon with automatic language detection and Whisper Small Q5. The previous code reproduced 186 German and 177 English edits. The updated path had 71/634 German edits (11.2%) and 147/753 US English edits (19.5%) with no nonpositive word intervals. This is a development comparison. The unseen split and real-time checks remain pending.

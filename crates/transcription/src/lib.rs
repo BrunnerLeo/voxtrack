@@ -152,6 +152,7 @@ impl Recognizer {
                 pieces,
             );
         }
+        window::fit_times(&mut words, at, at + limit);
         Ok(Decoded {
             words,
             language: lang.into(),

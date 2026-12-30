@@ -72,16 +72,21 @@ pub(super) fn run(
             cfg.quality
         };
         let started = Instant::now();
-        let decoded = model.decode(
-            &window.data,
-            window.start,
-            cfg.language,
-            quality,
-            !window.finalised,
-        )?;
+        let (words, language) = if window.release() {
+            (Vec::new(), None)
+        } else {
+            let decoded = model.decode(
+                &window.data,
+                window.start,
+                cfg.language,
+                quality,
+                !window.finalised,
+            )?;
+            (decoded.words, Some(decoded.language))
+        };
         let took = started.elapsed();
         let rtf = took.as_secs_f32() * 1000. / duration as f32;
-        let words = stitcher.merge(window.start, window.end(), decoded.words, window.finalised);
+        let words = stitcher.consume(&window, words);
         let now = clock.now();
         if window.finalised {
             last_final = window.end();
@@ -95,9 +100,9 @@ pub(super) fn run(
             }
             let mut s = shared.monitor.write();
             if committed > 0 {
-                s.metrics.first_final_ms.get_or_insert(now);
+                s.metrics.first_final_ms.get_or_insert_with(|| clock.now());
             }
-            s.partial.clear();
+            s.partial = text(stitcher.pending());
         } else if finals.is_empty() {
             let mut s = shared.monitor.write();
             if !words.is_empty() {
@@ -106,13 +111,17 @@ pub(super) fn run(
             s.partial = text(&words);
         }
         let mut s = shared.monitor.write();
-        s.language = decoded.language;
+        s.metrics.depth = finals.len();
+        let Some(language) = language else {
+            shared.backlog.store(!finals.is_empty(), Ordering::Relaxed);
+            continue;
+        };
+        s.language = language;
         let m = &mut s.metrics;
         m.engine = model.label().into();
         m.speech_adapter = model.adapter().map(str::to_owned);
         m.rtf = rtf;
-        m.depth = finals.len();
-        m.transcript_ms = now.saturating_sub(window.end());
+        m.transcript_ms = clock.now().saturating_sub(window.end());
         m.inference_count += 1;
         m.speech_compute_ms += took.as_millis() as u64;
         shared

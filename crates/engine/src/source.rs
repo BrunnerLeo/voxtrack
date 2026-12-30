@@ -351,6 +351,7 @@ mod tests {
             q.enqueue(Window {
                 start,
                 finalised,
+                continues: false,
                 data: vec![0.; N],
             })
         };

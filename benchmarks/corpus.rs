@@ -124,6 +124,7 @@ fn main() -> Result<()> {
                     start: 0,
                     data: pcm.clone(),
                     finalised: true,
+                    continues: false,
                 }]
             } else {
                 windows(&pcm, quality)
@@ -131,13 +132,17 @@ fn main() -> Result<()> {
             let mut stitched = Stitcher::default();
             let mut words = vec![];
             for win in candidates {
+                if win.release() {
+                    words.extend(stitched.consume(&win, Vec::new()));
+                    continue;
+                }
                 let t = Instant::now();
                 let decoded = rec.decode(&win.data, win.start, lang, quality, false)?;
                 total.compute += t.elapsed().as_secs_f64();
                 total.decoded += 1;
                 total.matching_language +=
                     u64::from(Some(decoded.language.as_str()) == expected.code());
-                words.extend(stitched.merge(win.start, win.end(), decoded.words, true));
+                words.extend(stitched.consume(&win, decoded.words));
             }
             ensure!(rec.backend() == backend, "Backend changed during benchmark");
             ensure!(

@@ -6,18 +6,28 @@ pub struct Window {
     pub start: Ms,
     pub data: Vec<f32>,
     pub finalised: bool,
+    /// True for a hard boundary with speech continuing into the next window.
+    pub continues: bool,
 }
 impl Window {
     pub fn end(&self) -> Ms {
         self.start + samples_ms(self.data.len())
     }
+    /// A pause immediately following a hard cut can leave no additional
+    /// speech to decode. Release any tentative edge words without inference.
+    pub fn release(&self) -> bool {
+        self.data.is_empty()
+    }
 }
 
-/// Time bounds are integral 16 ms frames. Partial results replace one another.
+/// All bounds use integral 16 ms frames. Keep acoustic context when a speaker
+/// runs through a deadline, never across a device gap or detected turn end.
 pub struct Windowing {
     max: usize,
     initial_max: usize,
+    overlap: usize,
     first: bool,
+    continuation: bool,
     cadence: usize,
     silence: usize,
     frames: VecDeque<Frame>,
@@ -27,22 +37,19 @@ pub struct Windowing {
     since_partial: usize,
 }
 const PREROLL: usize = 16;
-const OVERLAP: usize = 48;
 impl Windowing {
     pub fn new(quality: Quality) -> Self {
-        let (max, cadence, silence) = match quality {
-            Quality::Fast => (244, 48, 20),
-            Quality::Balanced => (384, 68, 31),
-            Quality::Accurate => (640, 93, 43),
+        let (initial_max, max, overlap, cadence, silence) = match quality {
+            Quality::Fast => (150, 244, 48, 48, 20),
+            Quality::Balanced => (182, 422, 182, 68, 31),
+            Quality::Accurate => (640, 800, 200, 93, 43),
         };
         Self {
             max,
-            initial_max: match quality {
-                Quality::Fast => 150,
-                Quality::Balanced => 196,
-                Quality::Accurate => max,
-            },
+            initial_max,
+            overlap,
             first: true,
+            continuation: false,
             cadence,
             silence,
             frames: VecDeque::with_capacity(max + 2),
@@ -82,32 +89,42 @@ impl Windowing {
             }
             self.active = true;
         }
-        let paused = self.quiet >= self.silence;
-        if paused
-            || self.frames.len()
-                >= if self.first {
-                    self.initial_max
-                } else {
-                    self.max
-                }
-        {
-            self.first = false;
+        let deadline = if self.first {
+            self.initial_max
+        } else {
+            self.max
+        };
+        if self.quiet >= self.silence {
+            self.flush(emit);
+        } else if self.frames.len() >= deadline {
             if self.voiced >= 7 {
-                emit(self.snapshot(true));
+                let continues = self.quiet < 10;
+                emit(self.snapshot(true, continues));
+                self.first = false;
+                self.reset(if continues { self.overlap } else { 0 });
+            } else {
+                self.flush(emit);
             }
-            self.reset(if paused { 0 } else { OVERLAP });
         } else if allow_partial && self.since_partial >= self.cadence && self.voiced >= 7 {
             self.since_partial = 0;
-            emit(self.snapshot(false));
+            emit(self.snapshot(false, false));
         }
     }
     pub fn flush(&mut self, mut emit: impl FnMut(Window)) {
         if self.active && self.voiced >= 7 {
-            emit(self.snapshot(true));
+            emit(self.snapshot(true, false));
+            self.first = false;
+        } else if self.continuation {
+            emit(Window {
+                start: self.frames.back().map_or(0, Frame::end),
+                data: Vec::new(),
+                finalised: true,
+                continues: false,
+            });
         }
         self.reset(0);
     }
-    fn snapshot(&self, finalised: bool) -> Window {
+    fn snapshot(&self, finalised: bool, continues: bool) -> Window {
         let mut data = Vec::with_capacity(self.frames.len() * N);
         for f in &self.frames {
             data.extend_from_slice(&f.samples);
@@ -116,61 +133,131 @@ impl Windowing {
             start: self.frames[0].at,
             data,
             finalised,
+            continues,
         }
     }
     fn reset(&mut self, keep: usize) {
         self.frames.drain(..self.frames.len().saturating_sub(keep));
         self.active = keep > 0;
+        self.continuation = keep > 0;
         self.quiet = 0;
         self.voiced = 0;
         self.since_partial = 0;
     }
 }
 
+/// Repair rounded token boundaries at the end of the available audio, including
+/// tokens clipped by Whisper's short-utterance padding. Preserve word order.
+pub(super) fn fit_times(words: &mut Vec<Word>, floor: Ms, end: Ms) {
+    let duration = end.saturating_sub(floor);
+    words.truncate(duration as usize);
+    let minimum = (duration / words.len().max(1) as Ms).clamp(1, 10);
+    let mut ceiling = end;
+    for (i, w) in words.iter_mut().enumerate().rev() {
+        let earliest = floor + i as Ms * minimum;
+        w.end = w.end.clamp(earliest + minimum, ceiling);
+        w.start = w.start.clamp(earliest, w.end - minimum);
+        ceiling = w.start;
+    }
+}
+
 #[derive(Default)]
 pub struct Stitcher {
     tail: Vec<Word>,
+    pending: Vec<Word>,
     last_end: Ms,
 }
+
+fn normalize(word: &Word) -> String {
+    word.text
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
+}
+fn midpoint(word: &Word) -> Ms {
+    word.start + word.end.saturating_sub(word.start) / 2
+}
+
+/// Find the best matching committed suffix anywhere in the new overlap. The
+/// new prefix may have begun partway through a word or omitted it completely.
+fn overlap_prefix(tail: &[Word], fresh: &[Word], start: Ms) -> usize {
+    let Some(last) = tail.last() else {
+        return 0;
+    };
+    let cutoff = last.end;
+    let old: Vec<_> = tail
+        .iter()
+        .rev()
+        .take_while(|w| w.end + 300 >= start)
+        .map(normalize)
+        .collect();
+    let new: Vec<_> = fresh
+        .iter()
+        .take_while(|w| w.start <= cutoff + 500)
+        .map(normalize)
+        .collect();
+    let mut best = (0, 0, 0);
+    for (i, w) in fresh.iter().take(new.len()).enumerate() {
+        let distance = midpoint(w).abs_diff(midpoint(last));
+        if distance > 750 || new[i].is_empty() {
+            continue;
+        }
+        let matches = old
+            .iter()
+            .zip(new[..=i].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        if matches >= 2 || (matches == 1 && distance <= 320 && w.start < cutoff) {
+            let score = (matches, 750 - distance, i + 1);
+            if score > best {
+                best = score;
+            }
+        }
+    }
+    if best.0 > 0 {
+        best.2
+    } else {
+        fresh.partition_point(|w| midpoint(w) < cutoff.saturating_sub(30))
+    }
+}
+
 impl Stitcher {
-    /// Resolve text near an actual time overlap. Never remove a repeated word after a gap.
-    pub fn merge(
+    pub fn pending(&self) -> &[Word] {
+        &self.pending
+    }
+    pub fn consume(&mut self, win: &Window, fresh: Vec<Word>) -> Vec<Word> {
+        self.merge(win.start, win.end(), fresh, win.finalised, win.continues)
+    }
+    fn merge(
         &mut self,
         start: Ms,
         end: Ms,
         mut fresh: Vec<Word>,
         finalised: bool,
+        continues: bool,
     ) -> Vec<Word> {
-        if start < self.last_end && !self.tail.is_empty() {
-            let norm = |s: &str| {
-                s.trim_matches(|c: char| !c.is_alphanumeric())
-                    .to_lowercase()
-            };
-            let cutoff = self.tail.last().map_or(0, |w| w.end);
-            let mut skip = 0;
-            for len in (1..=self.tail.len().min(fresh.len())).rev() {
-                let old = &self.tail[self.tail.len() - len..];
-                if old[0].start + 350 < start || fresh[len - 1].start > cutoff + 180 {
-                    continue;
-                }
-                if old
-                    .iter()
-                    .zip(&fresh)
-                    .all(|(a, b)| norm(&a.text) == norm(&b.text))
-                {
-                    skip = len;
-                    break;
-                }
-            }
+        let overlap = start < self.last_end;
+        let floor = self.tail.last().map_or(0, |w| w.end);
+        if overlap {
+            let skip = overlap_prefix(&self.tail, &fresh, start);
             fresh.drain(..skip);
-            fresh.retain(|w| w.end > cutoff || w.start >= cutoff);
-            for w in &mut fresh {
-                w.start = w.start.max(cutoff);
-            }
         }
+        // A successor with enough context is allowed to correct the unsettled
+        // word(s). Preserve them on a pause, skipped window or empty decode.
+        if !self.pending.is_empty() && (!overlap || fresh.is_empty()) {
+            fresh.splice(..0, self.pending.iter().cloned());
+        }
+        fit_times(&mut fresh, floor, end);
         if finalised {
-            self.tail = fresh.iter().rev().take(16).cloned().collect();
-            self.tail.reverse();
+            self.pending.clear();
+            if continues && fresh.len() > 1 {
+                let cut = fresh
+                    .partition_point(|w| w.end + 460 <= end)
+                    .max(fresh.len().saturating_sub(3))
+                    .max(1);
+                self.pending = fresh.split_off(cut);
+            }
+            self.tail.extend(fresh.iter().cloned());
+            self.tail.drain(..self.tail.len().saturating_sub(20));
             self.last_end = end;
         }
         fresh
@@ -191,14 +278,98 @@ mod tests {
     #[test]
     fn overlap_keeps_intentional_repetition_and_partial_does_not_commit() {
         let mut stitch = Stitcher::default();
-        stitch.merge(0, 2500, vec![word(1000, "jetzt"), word(2000, "Ja!")], true);
+        stitch.merge(
+            0,
+            2500,
+            vec![word(1000, "jetzt"), word(2000, "Ja!")],
+            true,
+            false,
+        );
         let incoming = vec![word(1990, "ja"), word(2250, "ja")];
-        assert_eq!(stitch.merge(1800, 3000, incoming.clone(), false).len(), 1);
-        assert_eq!(stitch.merge(1800, 3000, incoming, true)[0].start, 2250);
         assert_eq!(
-            stitch.merge(3200, 4000, vec![word(3300, "ja")], true).len(),
+            stitch
+                .merge(1800, 3000, incoming.clone(), false, false)
+                .len(),
             1
         );
+        assert_eq!(
+            stitch.merge(1800, 3000, incoming, true, false)[0].start,
+            2250
+        );
+        assert_eq!(
+            stitch
+                .merge(3200, 4000, vec![word(3300, "ja")], true, false)
+                .len(),
+            1
+        );
+    }
+    #[test]
+    fn clips_are_repaired_backwards_without_leaving_zero_intervals() {
+        let mut words = vec![word(400, "one"), word(610, "two"), word(610, "three")];
+        fit_times(&mut words, 400, 610);
+        assert!(
+            words
+                .iter()
+                .all(|w| w.start < w.end && w.start >= 400 && w.end <= 610)
+        );
+        assert!(words.windows(2).all(|p| p[0].end <= p[1].start));
+        assert_eq!(words[0].start, 400);
+        assert_eq!(words[2].end, 610);
+    }
+    #[test]
+    fn overlapping_context_can_replace_only_uncommitted_edge_words() {
+        let mut s = Stitcher::default();
+        let first = s.merge(
+            0,
+            2912,
+            vec![
+                word(850, "in"),
+                word(1450, "the"),
+                word(2110, "new"),
+                word(2620, "confer"),
+            ],
+            true,
+            true,
+        );
+        assert_eq!(crate::text(&first), "in the new");
+        assert_eq!(crate::text(s.pending()), "confer");
+        let later = vec![
+            word(400, "noise"),
+            word(950, "in"),
+            word(1560, "the"),
+            word(2270, "new"),
+            word(2560, "conference"),
+            word(3200, "room"),
+        ];
+        let partial = s.merge(0, 4200, later.clone(), false, false);
+        assert_eq!(crate::text(&partial), "conference room");
+        assert_eq!(crate::text(s.pending()), "confer");
+        let revised = s.merge(0, 4400, later, true, false);
+        assert_eq!(revised, partial);
+        assert!(s.pending().is_empty());
+        assert_eq!(
+            s.merge(4600, 5500, vec![word(4600, "room")], true, false)
+                .len(),
+            1
+        );
+    }
+    #[test]
+    fn silent_boundary_and_immediate_stop_release_a_held_word_once() {
+        for quiet in [0, 50] {
+            let mut w = Windowing::new(Quality::Balanced);
+            let mut s = Stitcher::default();
+            let mut out = vec![];
+            for i in 0..182 + quiet {
+                w.push(frame(i, i < 182), false, |v| out.push(v));
+            }
+            w.flush(|v| out.push(v));
+            assert_eq!(out.len(), 2);
+            assert!(out[0].continues && out[1].release());
+            let words = s.consume(&out[0], vec![word(1900, "good"), word(2600, "morning")]);
+            assert_eq!(crate::text(&words), "good");
+            assert_eq!(crate::text(&s.consume(&out[1], vec![])), "morning");
+            assert!(s.pending().is_empty());
+        }
     }
     fn frame(i: Ms, voice: bool) -> Frame {
         Frame {
@@ -236,7 +407,7 @@ mod tests {
         }
         w.flush(|x| spans.push((x.start, x.end())));
         assert_eq!(spans.len(), 4);
-        assert_eq!(spans[0].1 - spans[1].0, OVERLAP as Ms * 16);
+        assert_eq!(spans[0].1 - spans[1].0, 48 * 16);
         assert!(spans[0].0 > 2500);
     }
 }
