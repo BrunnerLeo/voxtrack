@@ -1,0 +1,17 @@
+[package]
+name = "active-speaker"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+common.workspace = true
+audio-capture.workspace = true
+anyhow.workspace = true
+inference.workspace = true
+face-tracking.workspace = true
+video-capture.workspace = true
+rustfft.workspace = true
+
+[dev-dependencies]
+hound.workspace = true

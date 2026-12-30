@@ -39,3 +39,8 @@
 
 - SFace produced a normalized 128-value embedding from the same licensed image on both providers (cosine agreement rounded to 1.00000). No image or biometric sample is included in source or logs.
 - Three unit tests passed for alignment, temporal consensus, low-confidence rejection and ambiguous matches. Tune the conservative threshold for the actual environment. A one-image backend comparison does not establish a false-match rate.
+
+## Audiovisual speaker inference
+
+- Rust MFCC agrees with reference coefficients. Four tests passed for timing, resampling, gating and numerical parity. Under background load, 17 German and 23 English synchronized windows ran on CPU and DirectML with max output discrepancy < 0.000002. Replacing audio with silence or replacing pixels with a flat field changed mean absolute probabilities by > 0.70 on these fixtures.
+- This confirms sensitivity to both inputs, not accuracy under arbitrary noise, overlap or desynchronization. Need clean timing runs, unknown-policy integration and the live worker.

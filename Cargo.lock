@@ -3,6 +3,20 @@
 version = 4
 
 [[package]]
+name = "active-speaker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "audio-capture",
+ "common",
+ "face-tracking",
+ "hound",
+ "inference",
+ "rustfft",
+ "video-capture",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
