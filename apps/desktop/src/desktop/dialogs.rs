@@ -773,7 +773,12 @@ impl Desktop {
                         p,
                         "Store four face embeddings locally. No photos are saved. Turn on recognition in Participants to use saved names.",
                     );
-                    ui.checkbox(consent, "The participant agrees to local face enrollment.");
+                    let _choice =
+                        ui.checkbox(consent, "The participant agrees to local face enrollment.");
+                    #[cfg(feature = "qa")]
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(Id::unique(("qa-rect", "enrollment-consent")), _choice.rect)
+                    });
                 } else {
                     body(ui, p, "Install SFace in Models to enable enrollment.");
                 }

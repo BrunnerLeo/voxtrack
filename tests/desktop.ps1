@@ -7,16 +7,18 @@ param(
     [string] $Output = (Join-Path ([IO.Path]::GetTempPath()) ("VoxTrack-QA-" + [guid]::NewGuid().ToString('N'))),
     [switch] $Compact,
     [switch] $StaticOnly,
+    [switch] $Profiles,
     [switch] $Cpu
 )
 $ErrorActionPreference = 'Stop'
+if ($StaticOnly -and $Profiles) { throw 'Profile testing requires the explicit replay inputs.' }
 if (-not $env:CARGO_TARGET_DIR) { throw 'Dot-source scripts/env.ps1 first.' }
 if (Test-Path -LiteralPath $Output) { throw 'Choose a new QA output directory.' }
 if (-not $StaticOnly -and (-not $Models -or -not $Fixtures)) { throw 'Set VOXTRACK_MODELS and VOXTRACK_FIXTURES.' }
 $features = if ($Cpu) { 'qa' } else { 'vulkan,qa' }
 Push-Location (Join-Path $PSScriptRoot '..')
 $save = @{}
-foreach ($key in @('VOXTRACK_QA','VOXTRACK_QA_COMPACT','VOXTRACK_QA_STATIC','VOXTRACK_MODELS','VOXTRACK_FIXTURES')) {
+foreach ($key in @('VOXTRACK_QA','VOXTRACK_QA_COMPACT','VOXTRACK_QA_STATIC','VOXTRACK_QA_PROFILES','VOXTRACK_MODELS','VOXTRACK_FIXTURES')) {
     $save[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
 }
 try {
@@ -25,6 +27,7 @@ try {
     $env:VOXTRACK_QA = [IO.Path]::GetFullPath($Output)
     $env:VOXTRACK_QA_COMPACT = if ($Compact) { 'yes' } else { $null }
     $env:VOXTRACK_QA_STATIC = if ($StaticOnly) { 'yes' } else { $null }
+    $env:VOXTRACK_QA_PROFILES = if ($Profiles) { 'yes' } else { $null }
     $env:VOXTRACK_MODELS = $Models
     $env:VOXTRACK_FIXTURES = if ($Fixtures) { $Fixtures } else { $env:VOXTRACK_QA }
     $argsList = @{}

@@ -242,6 +242,11 @@ impl Desktop {
         self.toast = None;
         #[cfg(feature = "qa")]
         let replay = self.qa.as_ref().and_then(|q| q.replay.clone());
+        #[cfg(feature = "qa")]
+        if std::env::var_os("VOXTRACK_QA").is_some() && replay.is_none() {
+            self.error("QA requires a replay source.");
+            return;
+        }
         #[cfg(not(feature = "qa"))]
         let replay = None;
         let mut settings = self.cfg.clone();

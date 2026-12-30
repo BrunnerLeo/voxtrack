@@ -11,6 +11,7 @@ pub(super) struct Review {
     due: Instant,
     done: Arc<AtomicBool>,
     static_only: bool,
+    profiles: bool,
     frames: Vec<f32>,
     captured: bool,
     hold_storage: Option<std::fs::File>,
@@ -56,6 +57,7 @@ impl Review {
             due: Instant::now() + Duration::from_millis(450),
             done: Arc::new(AtomicBool::new(true)),
             static_only,
+            profiles: env::var_os("VOXTRACK_QA_PROFILES").is_some() && !static_only,
             frames: vec![],
             captured: false,
             preview_clicked: false,
@@ -205,7 +207,7 @@ impl Desktop {
                 snapshot!("light");
                 q.click(ctx, "theme")?;
                 if q.static_only {
-                    q.index = 29;
+                    q.index = 98;
                 } else {
                     let source = PathBuf::from(
                         env::var_os("VOXTRACK_MODELS").context("Set VOXTRACK_MODELS")?,
@@ -381,12 +383,192 @@ impl Desktop {
                 self.set_page(Page::Studio);
                 self.theme_toggle(ctx);
             }
-            25 => snapshot!("light-complete"),
+            25 => {
+                snapshot!("light-complete");
+                if q.profiles {
+                    q.click(ctx, "Participants")?;
+                } else {
+                    q.index = 98;
+                }
+            }
+            26 => {
+                ensure!(
+                    self.page == Page::People && self.profiles.is_empty() && !self.cfg.recognize,
+                    "Expected a new isolated gallery"
+                );
+                q.click(ctx, "add-person")?;
+            }
+            27 => {
+                ensure!(self.run.is_some(), "Expected an isolated replay preview");
+                let Some(face) = self.monitor.faces.first() else {
+                    return Ok(());
+                };
+                ensure!(self.monitor.session.is_none() && !self.monitor.mic_ok);
+                q.click(ctx, ("face-box", face.track))?;
+            }
+            28 => {
+                ensure!(matches!(
+                    self.dialog,
+                    Some(Dialog::Face {
+                        consent: false,
+                        target: None,
+                        ..
+                    })
+                ));
+                q.click(ctx, "new-name")?;
+                q.type_text("Fixture");
+            }
+            29 => {
+                ensure!(
+                    matches!(self.dialog, Some(Dialog::Face { consent: false, ref name, .. }) if name == "Fixture")
+                );
+                q.click(ctx, "enrollment-consent")?;
+            }
+            30 => {
+                ensure!(matches!(
+                    self.dialog,
+                    Some(Dialog::Face { consent: true, .. })
+                ));
+                // A changed identity must require a fresh confirmation.
+                q.click(ctx, "new-name")?;
+                q.type_text(" A");
+            }
+            31 => {
+                ensure!(
+                    matches!(self.dialog, Some(Dialog::Face { consent: false, ref name, .. }) if name == "Fixture A")
+                );
+                q.click(ctx, "enrollment-consent")?;
+            }
+            32 => {
+                ensure!(matches!(
+                    self.dialog,
+                    Some(Dialog::Face { consent: true, .. })
+                ));
+                q.click(ctx, "confirm")?;
+            }
+            33 => {
+                ensure!(self.run.is_some(), "First enrollment did not complete");
+                let Some(person) = self.profiles.first() else {
+                    return Ok(());
+                };
+                ensure!(person.samples.len() == 4 && person.name == "Fixture A");
+                ensure!(!self.cfg.recognize && self.monitor.saved_profile == Some(person.id));
+                self.toast = None;
+                q.click(ctx, "end-preview")?;
+            }
+            34 => {
+                if self.run.is_some() {
+                    return Ok(());
+                }
+                q.click(ctx, "Participants")?;
+            }
+            35 => {
+                let person = self.profiles.first().context("New gallery is empty")?;
+                ensure!(self.page == Page::People && person.enabled);
+                snapshot!("enrolled");
+                q.click(ctx, ("rename", person.id))?;
+            }
+            36 => {
+                ensure!(matches!(self.dialog, Some(Dialog::Rename(..))));
+                q.click(ctx, "rename")?;
+                q.type_text("B");
+            }
+            37 => {
+                ensure!(matches!(self.dialog, Some(Dialog::Rename(_, ref s)) if s == "Fixture AB"));
+                q.click(ctx, "confirm")?;
+            }
+            38 => {
+                let person = self.profiles.first().context("Rename lost the profile")?;
+                ensure!(person.name == "Fixture AB");
+                q.click(ctx, ("enabled", person.id))?;
+            }
+            39 => {
+                let saved = identity_store::Store::open(&self.cfg.storage)?.list()?;
+                ensure!(saved.len() == 1 && !saved[0].enabled && saved[0].name == "Fixture AB");
+                q.click(ctx, ("enabled", saved[0].id))?;
+            }
+            40 => {
+                ensure!(self.profiles[0].enabled);
+                q.click(ctx, "recognize")?;
+            }
+            41 => {
+                ensure!(self.cfg.recognize);
+                q.click(ctx, ("samples", self.profiles[0].id))?;
+            }
+            42 => {
+                ensure!(matches!(self.dialog, Some(Dialog::SampleHelp(_))));
+                q.click(ctx, "confirm")?;
+            }
+            43 => {
+                ensure!(self.run.is_some(), "No match in a new preview");
+                let Some(face) = self
+                    .monitor
+                    .faces
+                    .iter()
+                    .find(|f| f.profile == Some(self.profiles[0].id))
+                else {
+                    return Ok(());
+                };
+                ensure!(face.name == "Fixture AB" && self.monitor.phase == Phase::Preview);
+                q.click(ctx, ("face-box", face.track))?;
+            }
+            44 => {
+                ensure!(
+                    matches!(self.dialog, Some(Dialog::Face { consent: false, target: Some(id), .. }) if id == self.profiles[0].id)
+                );
+                q.click(ctx, "enrollment-consent")?;
+            }
+            45 => {
+                ensure!(matches!(
+                    self.dialog,
+                    Some(Dialog::Face { consent: true, .. })
+                ));
+                q.click(ctx, "confirm")?;
+            }
+            46 => {
+                ensure!(self.run.is_some(), "Additional enrollment did not complete");
+                if self.profiles[0].samples.len() < 8 {
+                    return Ok(());
+                }
+                ensure!(self.profiles.len() == 1 && self.profiles[0].samples.len() == 8);
+                self.toast = None;
+                q.click(ctx, "end-preview")?;
+            }
+            47 => {
+                if self.run.is_some() {
+                    return Ok(());
+                }
+                q.click(ctx, "Participants")?;
+            }
+            48 => {
+                ensure!(self.page == Page::People);
+                q.click(ctx, "recognize")?;
+            }
+            49 => {
+                ensure!(!self.cfg.recognize);
+                q.click(ctx, ("delete", self.profiles[0].id))?;
+            }
+            50 => {
+                ensure!(matches!(self.dialog, Some(Dialog::RemoveProfile(_))));
+                q.click(ctx, "confirm")?;
+            }
+            51 => {
+                ensure!(
+                    self.profiles.is_empty()
+                        && identity_store::Store::open(&self.cfg.storage)?
+                            .list()?
+                            .is_empty(),
+                    "Gallery deletion failed"
+                );
+                ensure!(
+                    self.history.len() == 1,
+                    "Preview unexpectedly created a new session"
+                );
+            }
             _ => {
                 let mut dts = q.frames.clone();
                 dts.sort_unstable_by(f32::total_cmp);
-                let mut data =
-                    serde_json::json!({"frames":dts.len(),"lines":self.transcript.rows.len()});
+                let mut data = serde_json::json!({"frames":dts.len(),"lines":self.transcript.rows.len(),"gallery_verified":q.profiles});
                 if !dts.is_empty() {
                     data["mean_fps"] =
                         serde_json::json!(dts.len() as f32 / dts.iter().sum::<f32>());

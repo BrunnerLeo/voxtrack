@@ -215,3 +215,8 @@
 
 - Added the Windows quick start, local kit workflow, consent and editing instructions, offline packaging, build environment, dependency notes, privacy and storage details, troubleshooting, and an architecture guide. The two UI images show empty Studio and model selection with no participant data.
 - Checked all 63 relative Markdown links and anchors. CPU-only guidance now recommends starting with Tiny based on the replay results. The Linux native path and unattended hardware recovery still need testing on appropriate systems.
+
+## Participant manager verification
+
+- Added an opt-in gallery workflow to the native QA build. It requires the replay inputs, uses an isolated folder and keeps the production app free of event injection. A QA run without a replay refuses to start capture.
+- The compact native test passed with the licensed fixture. It checked the unchecked initial state, reset of consent after a name edit, a four-sample enrollment, a rename, disable and re-enable, recognition in a fresh preview, four additional samples and permanent deletion. It reopened the gallery and found no remaining profile. Only the original recording created a transcript. Clippy passed.
