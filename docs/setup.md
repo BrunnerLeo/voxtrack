@@ -50,6 +50,8 @@ For offline transfer, copy the exact files from another installation’s `models
 
 Try **Balanced** first. **Low latency** updates partials more often and uses shorter speech windows. All modes keep full encoder context for the saved text. **Higher accuracy** uses longer windows and beam search, which can increase latency considerably. Compare [actual benchmark results](../benchmarks/README.md) before choosing a larger model. Speech and vision providers are independent. For CPU-only live work try **Tiny** first, then compare Base on your own inputs. The measured Small CPU path can fall far behind. Lowering face detection and active speaker frequency also frees up compute capacity. CPU-safe mode temporarily overrides both provider settings. Restart normally to use the saved choices. Start the next session after changing capture or inference settings.
 
+On the Radeon 860M, check **Performance → Preview · tracking** during speech. If tracking stays below 10 fps while the speech queue is short, try **Settings → Face detection frequency → 15 Hz** for the next session. In [four short trials](../benchmarks/README.md#adjusting-the-face-detection-frequency) this delivered 11.04–12.61 detections per second under load. The default is 12 Hz. Watch the queue and dropped video count. Reduce the frequency if transcription starts falling behind.
+
 ## Build from source on Windows
 
 Use x64 PowerShell 7 from the repository root. Start with a current Rust stable MSVC toolchain with rustfmt and Clippy, Visual Studio 2022 Desktop development with C++, a Windows SDK, CMake, Ninja, Clang with `libclang.dll` and MSVC redistributable files. Git, `curl.exe` and `tar.exe` must be on the path. Use a short build directory outside the checkout and any synchronized drive.

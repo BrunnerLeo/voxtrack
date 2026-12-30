@@ -281,3 +281,9 @@
 
 - The replay example now honors an optional detection frequency and reports the requested value. The [comparison procedure](tests/README.md#face-detection-rate-comparison) keeps the desktop defaults, production scheduler, fallback thresholds and user settings unchanged.
 - The example compiled from an empty target with the locked offline toolchain. Formatting, release Clippy and the two example tests passed. A 31 Hz setting was rejected before model setup. A requested 15 Hz delivered 13.71 Hz on a ten-second German pilot, with 625 audio blocks, 250 camera frames and 20 saved words. Repeated trials under load are next.
+
+## Detection frequency under speech load
+
+- All eight [two-minute trials](benchmarks/README.md#adjusting-the-face-detection-frequency) delivered complete input and drained the speech queue without a reported audio event or lost final window. At the 15 Hz setting all four trials averaged over 10 completed detections/s (11.04–12.61 Hz). At 12 Hz, one in four did (9.49–10.49 Hz).
+- In the four runs with alternating speakers, none of the stable words had a wrong-side label. The higher rate did not consistently assign more words. The default remains 12 Hz. Setup and troubleshooting now explain when to try 15 Hz and what to monitor.
+- All 78 internal documentation links resolved. The example commands parsed successfully. Comparisons across the speech models and the two-hour speaker handover test remain in progress.

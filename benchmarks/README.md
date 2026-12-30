@@ -209,6 +209,23 @@ The final SQLite records matched the in-memory segments after reopening. The ses
 
 The harness sampled memory and queue depth about once a second. It reported 125 checkpoints from the first minute onward. At those checkpoints the working set ranged from 297 to 305 MiB. The fitted slope from ten minutes onward was 2.89 MiB/h. This includes the growing in-memory transcript. The measurement does not isolate a memory leak or include all graphics allocations. The repeated clip cannot establish reliability under device loss, sleep, real room acoustics or sustained multi-person inference.
 
+## Adjusting the face detection frequency
+
+The default 12 Hz request averaged 9.83 completed detections/s over two hours. That missed the 10 Hz target. Under sustained speech pressure the scheduler can reduce visual work to protect audio continuity. The trial below changes **Settings → Face detection frequency** without changing the model, detector, throttling policy or default.
+
+For each fixture the [replay example](https://github.com/BrunnerLeo/voxtrack/blob/11067140252d62e2c071ec3bb5436e72f823d898/crates/engine/examples/replay.rs) ran four two-minute sessions in the order 12, 15, 15, 12 Hz. Each cell gives the first / second result at that setting. P95 measures the upper bound on word lag in seconds. CPU is whole-system utilization. All sessions used automatic language selection, Small Q5, Vulkan and DirectML.
+
+| Input | Requested Hz | Tracking Hz | P95 (s) | Drain (s) | Visual skips | Peak queue | CPU (%) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| One person, Balanced | 12 | 9.94 / 10.49 | 5.5 / 5.5 | 0.15 / 0.14 | 1 / 0 | 2 / 2 | 88.1 / 85.9 |
+| One person, Balanced | 15 | 11.20 / 12.61 | 5.6 / 5.4 | 0.13 / 0.16 | 0 / 0 | 2 / 1 | 87.6 / 88.4 |
+| Two people, Low latency | 12 | 9.78 / 9.49 | 4.4 / 4.8 | 0.70 / 1.00 | 0 / 0 | 1 / 1 | 85.7 / 87.2 |
+| Two people, Low latency | 15 | 11.11 / 11.04 | 4.3 / 4.6 | 0.90 / 1.41 | 0 / 0 | 1 / 1 | 84.7 / 86.8 |
+
+All eight runs delivered the full inputs. No audio or final speech windows were lost. All queues were empty at shutdown. Replays ran sequentially under changing background load. Two repetitions per setting cannot isolate small effects.
+
+The 15 Hz setting exceeded 10 completed detections/s in all four trials. The 12 Hz setting did so once. On two-person inputs the trials at 12 Hz placed 298 and 283 words on the correct side. At 15 Hz those counts were 295 and 291. No stable words were assigned to the wrong side in any of these four runs. More frequent detection did not guarantee more labels. For similar loads on this Radeon, try 15 Hz and check the queue and skips. The default stays at 12 Hz. See the [reproduction steps](../tests/README.md#face-detection-rate-comparison).
+
 ## Reproduce the measurements
 
 On the target Windows computer, prepare the [build environment](../docs/setup.md#build-from-source-on-windows), [fixtures](../tests/README.md) and selected weights. The timing sweep needs all five speech weights. Each run creates a new measurement folder and rejects an existing path. The default is a unique directory in the Windows temporary folder. Use an absolute `-Output` path for a durable copy. No microphone or camera is opened. Do not mix other intensive jobs into a comparison run.
@@ -227,9 +244,16 @@ cargo run --frozen --release -p inference --example models -- verify $env:VOXTRA
 .\benchmarks\run.ps1 -Suite Corpus -Split dev -Limit 32
 .\benchmarks\run.ps1 -Suite Corpus -Split test -Limit 0
 $report = Join-Path $root 'run-01'
-.\benchmarks\run.ps1 -Suite Endurance -Vision gpu -Repeats 720 -Output "$report\solo"
 .\tests\fixtures.ps1 -Folder $env:VOXTRACK_FIXTURES -FFmpeg ffmpeg.exe -Meeting
-.\benchmarks\run.ps1 -Suite Meeting -Vision gpu -Mode fast -Repeats 120 -Output "$report\pair"
+$previous = $env:VOXTRACK_TEST_DETECTION_HZ
+try {
+    $env:VOXTRACK_TEST_DETECTION_HZ = '12'
+    .\benchmarks\run.ps1 -Suite Endurance -Vision gpu -Repeats 720 -Output "$report\solo"
+    $env:VOXTRACK_TEST_DETECTION_HZ = '15'
+    .\benchmarks\run.ps1 -Suite Meeting -Vision gpu -Mode fast -Repeats 120 -Output "$report\pair"
+} finally {
+    $env:VOXTRACK_TEST_DETECTION_HZ = $previous
+}
 ```
 
 The [runner](run.ps1) builds the examples with the locked Rust dependencies, saves standard output and diagnostics separately and checks counts, providers and exit status. `-SkipBuild` reuses existing example executables. Use it only with a matching build. An interrupted run has no `finished` field in `run.json`. A partial checkpoint log is insufficient for endurance acceptance. `-Suite Vision` runs just the provider comparisons. `-Suite Replay` runs German then English. `-Mode` selects an ASR setting for replay and corpus runs. `-Split` applies to corpus scoring. See [the test guide](../tests/README.md#speech-accuracy-controls) for the calculation and corpus preparation. Hardware capture and UI automation are separate opt-in tests.
