@@ -446,6 +446,12 @@ impl Desktop {
 }
 
 impl eframe::App for Desktop {
+    #[cfg(feature = "qa")]
+    fn raw_input_hook(&mut self, _: &Context, input: &mut egui::RawInput) {
+        if let Some(q) = &mut self.qa {
+            q.events(input);
+        }
+    }
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.tick(ctx);
     }

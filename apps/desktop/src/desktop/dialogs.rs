@@ -273,7 +273,56 @@ impl Desktop {
                         total as f32 / 1e6
                     ),
                 );
-                if actions(ui, p, close, "Install models", Kind::Primary) {
+                let r = section(ui, 40.);
+                if button(
+                    ui,
+                    p,
+                    at(r, 0., 1., 154., 38.),
+                    "folder-import",
+                    ic::FOLDER_OPEN,
+                    "Import folder",
+                    Kind::Subtle,
+                )
+                .on_hover_text(
+                    "Install these models from one local folder without accessing the network",
+                )
+                .clicked()
+                    && let Some(dir) = rfd::FileDialog::new()
+                        .set_title("Choose a folder with the selected model files")
+                        .pick_folder()
+                {
+                    self.install(&ctx, ids.clone(), Some(dir));
+                    *close = true;
+                }
+                if button(
+                    ui,
+                    p,
+                    at(r, 169., 1., 88., 38.),
+                    "cancel",
+                    "",
+                    "Cancel",
+                    Kind::Plain,
+                )
+                .clicked()
+                {
+                    *close = true;
+                }
+                let confirm = if total > 0 {
+                    "Download models"
+                } else {
+                    "Install bundled file"
+                };
+                if button(
+                    ui,
+                    p,
+                    at(r, 268., 1., 176., 38.),
+                    "confirm",
+                    "",
+                    confirm,
+                    Kind::Primary,
+                )
+                .clicked()
+                {
                     self.install(&ctx, ids.clone(), None);
                     *close = true;
                 }

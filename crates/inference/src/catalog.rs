@@ -77,7 +77,21 @@ impl Library {
         let target = self.path(id)?;
         let mut tmp = NamedTempFile::new_in(&self.root)?;
         if let Some(p) = local {
-            copy_checked(File::open(p)?, tmp.as_file_mut(), e, progress)?;
+            // A directory import must never fall back to the network. The one
+            // embedded graph can be restored even if absent from the source folder.
+            let folder = p.is_dir();
+            let input = if folder {
+                p.join(&e.file)
+            } else {
+                p.to_owned()
+            };
+            if folder && id == "light-asd" && !input.try_exists()? {
+                copy_checked(LIGHT_ASD, tmp.as_file_mut(), e, progress)?;
+            } else {
+                let file = File::open(input)
+                    .with_context(|| format!("Select the exact local file {}", e.file))?;
+                copy_checked(file, tmp.as_file_mut(), e, progress)?;
+            }
         } else if let Some(url) = &e.url {
             let config = ureq::Agent::config_builder()
                 .https_only(true)
@@ -164,6 +178,18 @@ mod tests {
         lib.remove("light-asd").unwrap();
         assert!(!lib.present("light-asd"));
         assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+    }
+    #[test]
+    fn offline_folder_import_only_consults_exact_files_or_embedded_graph() {
+        let d = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let lib = Library::new(d.path());
+        let source = Some(other.path());
+        assert!(lib.install("tiny", source, |_, _| true).is_err());
+        assert!(lib.install("light-asd", source, |_, _| true).is_ok());
+        fs::write(other.path().join("light-asd.onnx"), [0u8; 20]).unwrap();
+        assert!(lib.install("light-asd", source, |_, _| true).is_err());
+        assert!(lib.verified("light-asd").is_ok());
     }
     #[test]
     fn catalog_is_pinned() {

@@ -78,3 +78,9 @@
 - Added an in-memory label for a single face track without enrollment. Optional profile collection remains distinct and requires consent. The dialog shows the selected crop from the live texture. New selections check track continuity and visual ambiguity independently of speech confidence.
 - Interrupted or ambiguous tracks drop manual assignments. Disconnects cancel enrollment. Speaker indicators expire from the classification time. Sparse exposure checks withhold off-camera evidence for very dark or overexposed views.
 - 46 release tests passed, including new stale selection, missing microphone, dark frames, and conflicting label checks. The compact rendering replay completed again. Exposure gating is a heuristic and needs evaluation in each room.
+
+## Installation and native interaction
+
+- Added explicitly selected offline folder import to the model kit and a scriptable catalog example. Only the bundled graph can fill a missing file during import. Isolated verification uses up to three Rayon workers. Tested the actual app download code with Tiny, Small, YuNet and SFace plus the bundled Light-ASD file. Reverified a second offline copy of the complete Small kit.
+- Native QA now clicks the actual controls and enters text through egui. It exercised model selection and cancellation, local installation, navigation, appearance, recording via licensed replay, temporary naming without enrollment, performance, history reload, two-line correction with database roundtrip, search and export options. The 800×590 run passed. No OS-level input or physical devices are used.
+- 47 tests, release Clippy and rustfmt passed. Remaining work includes sustained and multi-person evaluation, clean build and packaging.

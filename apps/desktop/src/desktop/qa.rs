@@ -13,6 +13,7 @@ pub(super) struct Review {
     static_only: bool,
     frames: Vec<f32>,
     captured: bool,
+    events: std::collections::VecDeque<egui::Event>,
 }
 impl Review {
     pub(super) fn from_env(path: &mut PathBuf) -> Result<Option<Self>> {
@@ -51,7 +52,34 @@ impl Review {
             static_only,
             frames: vec![],
             captured: false,
+            events: Default::default(),
         }))
+    }
+    pub(super) fn events(&mut self, input: &mut egui::RawInput) {
+        // Feed only this window. These events never reach OS input devices.
+        input.events.clear();
+        if let Some(event) = self.events.pop_front() {
+            input.events.push(event);
+        }
+    }
+    fn click(&mut self, ctx: &Context, id: impl std::hash::Hash + std::fmt::Debug) -> Result<()> {
+        let r: Rect = ctx
+            .data_mut(|d| d.get_temp(Id::unique(("qa-rect", &id))))
+            .with_context(|| format!("Missing widget {id:?}"))?;
+        let pos = r.center();
+        self.events.push_back(egui::Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            self.events.push_back(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+        }
+        Ok(())
+    }
+    fn type_text(&mut self, text: &str) {
+        self.events.push_back(egui::Event::Text(text.into()));
     }
     fn capture(&mut self, ctx: &Context, label: &str) {
         let dir = self.dir.clone();
@@ -88,9 +116,8 @@ impl Desktop {
             );
             self.stop();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        } else if now >= qa.due && qa.done.load(Ordering::Acquire) {
-            let mut start = false;
-            let result = self.render_step(ctx, &mut qa, &mut start);
+        } else if now >= qa.due && qa.done.load(Ordering::Acquire) && qa.events.is_empty() {
+            let result = self.render_step(ctx, &mut qa);
             if let Err(e) = result {
                 let _ = fs::write(
                     qa.dir.join("error.txt"),
@@ -100,14 +127,12 @@ impl Desktop {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             self.qa = Some(qa);
-            if start {
-                self.start(true);
-            }
+
             return;
         }
         self.qa = Some(qa);
     }
-    fn render_step(&mut self, ctx: &Context, q: &mut Review, start: &mut bool) -> Result<()> {
+    fn render_step(&mut self, ctx: &Context, q: &mut Review) -> Result<()> {
         // eframe delivers screenshot requests on the following swap. Keep the
         // current view unchanged until the PNG has been written.
         macro_rules! snapshot {
@@ -122,56 +147,65 @@ impl Desktop {
         match q.index {
             0 => {
                 snapshot!("initial");
-                self.set_page(Page::Models);
+                q.click(ctx, "Models")?;
             }
             1 => {
+                ensure!(self.page == Page::Models, "Models navigation");
                 snapshot!("models");
-                self.dialog = Some(Dialog::Setup(
-                    ["small", "yunet", "light-asd", "sface"]
-                        .map(String::from)
-                        .to_vec(),
-                ));
+                q.click(ctx, "download-all")?;
             }
             2 => {
+                ensure!(
+                    matches!(self.dialog, Some(Dialog::Setup(_))),
+                    "Setup dialog"
+                );
                 snapshot!("setup");
-                self.dialog = None;
-                self.set_page(Page::People);
+                q.click(ctx, "cancel")?;
             }
             3 => {
-                snapshot!("participants");
-                self.set_page(Page::Settings);
+                ensure!(self.dialog.is_none(), "Cancel setup");
+                q.click(ctx, "Participants")?;
             }
             4 => {
-                snapshot!("settings");
-                self.theme_toggle(ctx);
-                self.set_page(Page::Studio);
+                ensure!(self.page == Page::People, "Participants navigation");
+                snapshot!("participants");
+                q.click(ctx, "settings")?;
             }
             5 => {
+                ensure!(self.page == Page::Settings, "Settings navigation");
+                snapshot!("settings");
+                q.click(ctx, "theme")?;
+                q.click(ctx, "Studio")?;
+            }
+            6 => {
+                ensure!(self.page == Page::Studio && self.cfg.light, "Light theme");
                 snapshot!("light");
-                self.theme_toggle(ctx);
+                q.click(ctx, "theme")?;
                 if q.static_only {
-                    q.index = 16;
+                    q.index = 29;
                 } else {
-                    let lib = self.cfg.library();
-                    fs::create_dir_all(lib.root())?;
                     let source = PathBuf::from(
                         env::var_os("VOXTRACK_MODELS").context("Set VOXTRACK_MODELS")?,
                     );
-                    for id in ["small", "yunet", "light-asd", "sface"] {
-                        let origin = source.join(&catalog::entry(id)?.file);
-                        let dest = lib.path(id)?;
-                        if fs::hard_link(&origin, &dest).is_err() {
-                            fs::copy(origin, dest)?;
-                        }
-                    }
-                    self.refresh_models();
+                    self.install(
+                        ctx,
+                        ["small", "yunet", "light-asd", "sface"]
+                            .map(String::from)
+                            .to_vec(),
+                        Some(source),
+                    );
                 }
             }
-            6 => {
-                snapshot!("ready");
-                *start = true;
-            }
             7 => {
+                if self.transfer.is_some() {
+                    return Ok(());
+                }
+                ensure!(self.files.len() == 4, "Offline model installation failed");
+                self.toast = None;
+                snapshot!("ready");
+                q.click(ctx, "record")?;
+            }
+            8 => {
                 if self.monitor.elapsed < 5400
                     || self.monitor.faces.is_empty()
                     || self.transcript.rows.is_empty()
@@ -180,20 +214,49 @@ impl Desktop {
                     return Ok(());
                 }
                 snapshot!("live");
-                self.open_face(self.monitor.faces[0].track);
-            }
-            8 => {
-                snapshot!("face");
-                self.dialog = Some(Dialog::Metrics);
+                q.click(ctx, ("face-box", self.monitor.faces[0].track))?;
             }
             9 => {
-                snapshot!("performance");
-                self.dialog = None;
+                ensure!(
+                    matches!(self.dialog, Some(Dialog::Face { consent: false, .. })),
+                    "Face selection should start unchecked"
+                );
+                snapshot!("face");
+                q.click(ctx, "new-name")?;
+                q.type_text("Guest");
             }
             10 => {
+                ensure!(
+                    matches!(self.dialog,Some(Dialog::Face{ref name,consent:false,..}) if name=="Guest"),
+                    "Name input failed"
+                );
+                q.click(ctx, "assign")?;
+            }
+            11 => {
+                if self.monitor.faces.iter().all(|f| f.name != "Guest") {
+                    ensure!(self.run.is_some(), "Temporary label failed");
+                    return Ok(());
+                }
+                ensure!(
+                    self.profiles.is_empty(),
+                    "Temporary label created a profile"
+                );
+                snapshot!("temporary");
+                q.click(ctx, "stats")?;
+            }
+            12 => {
+                ensure!(
+                    matches!(self.dialog, Some(Dialog::Metrics)),
+                    "Performance panel"
+                );
+                snapshot!("performance");
+                q.click(ctx, "confirm")?;
+            }
+            13 => {
                 if self.run.is_some() {
                     return Ok(());
                 }
+                ensure!(self.dialog.is_none(), "Close performance panel");
                 snapshot!("finished");
                 let session = self.transcript.session.as_ref().context("No session")?;
                 let rows = session_store::Store::open(&self.cfg.storage)?.load(session.id)?;
@@ -201,63 +264,83 @@ impl Desktop {
                     rows == self.transcript.rows && rows.len() >= 2,
                     "Session persistence mismatch"
                 );
-                self.set_page(Page::History);
+                ensure!(
+                    identity_store::Store::open(&self.cfg.storage)?
+                        .list()?
+                        .is_empty(),
+                    "Unexpected persistent profile"
+                );
+                q.click(ctx, "History")?;
             }
-            11 => {
+            14 => {
+                ensure!(self.page == Page::History, "History navigation");
                 snapshot!("history");
-                self.open_session(ctx, self.history[0].id);
+                q.click(ctx, ("history", self.history[0].id))?;
             }
-            12 => {
+            15 => {
                 if self.page != Page::Review {
                     return Ok(());
                 }
                 snapshot!("review");
-                self.review.selected.extend([0, 1]);
-                self.dialog = Some(Dialog::Correct("Reviewer".to_owned()));
+                q.click(ctx, ("row", 0usize))?;
             }
-            13 => {
+            16 => {
+                ensure!(self.review.selected.contains(&0), "Select row 1");
+                q.click(ctx, ("row", 1usize))?;
+            }
+            17 => {
+                ensure!(self.review.selected.len() == 2, "Select row 2");
+                q.click(ctx, "correct")?;
+            }
+            18 => {
+                ensure!(
+                    matches!(self.dialog, Some(Dialog::Correct(_))),
+                    "Correction action"
+                );
+                q.click(ctx, "speaker-name")?;
+                q.type_text("Reviewer");
+            }
+            19 => {
                 snapshot!("correction");
-                self.dialog = None;
-                let updates = self
-                    .review
-                    .selected
-                    .iter()
-                    .map(|&i| {
-                        let mut row = self.review.rows[i].clone();
-                        row.speaker = Speaker {
-                            name: "Reviewer".into(),
-                            corrected: true,
-                            confidence: 1.,
-                            ..Default::default()
-                        };
-                        (i, row)
-                    })
-                    .collect();
-                self.apply_edits(updates)?;
+                q.click(ctx, "confirm")?;
+            }
+            20 => {
                 let saved =
                     session_store::Store::open(&self.cfg.storage)?.load(self.history[0].id)?;
                 ensure!(
                     self.review.rows == saved
                         && self.transcript.rows == saved
-                        && saved[1].speaker.corrected,
+                        && saved[..2]
+                            .iter()
+                            .all(|row| row.speaker.corrected && row.speaker.name == "Reviewer"),
                     "Batch edit mismatch"
                 );
                 self.toast = None;
-                self.review.selected.clear();
-                self.review.query = "reviewer".into();
-                self.review.find = true;
+                q.click(ctx, "find")?;
             }
-            14 => {
+            21 => {
+                ensure!(self.review.find, "Search action");
+                q.click(ctx, "filter")?;
+                q.type_text("reviewer");
+            }
+            22 => {
+                ensure!(self.review.query == "reviewer", "Search query");
                 snapshot!("search");
-                self.dialog = Some(Dialog::Export(Format::Vtt));
+                q.click(ctx, "export")?;
             }
-            15 => {
+            23 => {
+                ensure!(
+                    matches!(self.dialog, Some(Dialog::Export(_))),
+                    "Export options"
+                );
                 snapshot!("export");
-                self.dialog = None;
+                q.click(ctx, "cancel")?;
+            }
+            24 => {
                 self.set_page(Page::Studio);
                 self.theme_toggle(ctx);
             }
-            16 => snapshot!("light-complete"),
+            25 => snapshot!("light-complete"),
             _ => {
                 let mut dts = q.frames.clone();
                 dts.sort_unstable_by(f32::total_cmp);

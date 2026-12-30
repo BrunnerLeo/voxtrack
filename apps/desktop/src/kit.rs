@@ -199,6 +199,9 @@ pub fn panel(ui: &Ui, r: Rect, p: Theme) {
         .rect(r, 14, p.panel, Stroke::new(1., p.line), StrokeKind::Inside);
 }
 pub fn hit(ui: &Ui, r: Rect, id: impl Hash + std::fmt::Debug) -> Response {
+    #[cfg(feature = "qa")]
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(Id::unique(("qa-rect", &id)), r));
     ui.interact(r, ui.make_persistent_id(id), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand)
 }
@@ -417,6 +420,9 @@ pub fn edit(
     value: &mut String,
     hint: &str,
 ) -> Response {
+    #[cfg(feature = "qa")]
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(Id::unique(("qa-rect", &id)), r));
     let id = ui.make_persistent_id(id);
     let focus = ui.memory(|m| m.has_focus(id));
     ui.painter().rect(
