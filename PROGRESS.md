@@ -44,3 +44,8 @@
 
 - Rust MFCC agrees with reference coefficients. Four tests passed for timing, resampling, gating and numerical parity. Under background load, 17 German and 23 English synchronized windows ran on CPU and DirectML with max output discrepancy < 0.000002. Replacing audio with silence or replacing pixels with a flat field changed mean absolute probabilities by > 0.70 on these fixtures.
 - This confirms sensitivity to both inputs, not accuracy under arbitrary noise, overlap or desynchronization. Need clean timing runs, unknown-policy integration and the live worker.
+
+## Synchronization
+
+- Word-level grouping uses a shared monotonic session clock. The timeline resolves overlapping windows by context quality and suppresses conflicting identities. Empty or low-quality observations cannot create a named speaker.
+- Eight integration scenarios passed at the evidence level including three visible faces, simultaneously active faces, unknown/off-camera behavior and 180,000 synthetic observations spanning two hours. This is not a two-hour physical capture test. Optional acoustic diarization is deferred.
