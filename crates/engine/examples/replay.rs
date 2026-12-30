@@ -1,7 +1,8 @@
 //! A wall-clock benchmark using the same workers as the desktop with explicit fixtures.
 //! Input: VOXTRACK_MODELS and a stem for matching 16k mono WAV and 640×360 RGB24 @25 files.
+#![recursion_limit = "256"]
 use anyhow::{Context, Result, ensure};
-use common::Backend;
+use common::{Backend, Quality};
 use engine::{Cache, Engine, Phase, Replay, Settings};
 use inference::catalog::Library;
 use serde_json::json;
@@ -21,6 +22,14 @@ fn main() -> Result<()> {
     let stem = PathBuf::from(args.next().context("Input fixture stem")?);
     let model = args.next().unwrap_or_else(|| "small".into());
     let repeats = args.next().unwrap_or_else(|| "1".into()).parse()?;
+    let mode = args.next().unwrap_or_else(|| "balanced".into());
+    let quality = match mode.as_str() {
+        "fast" => Quality::Fast,
+        "balanced" => Quality::Balanced,
+        "accurate" => Quality::Accurate,
+        _ => anyhow::bail!("Choose fast, balanced or accurate"),
+    };
+    ensure!(args.next().is_none(), "Unexpected replay argument");
     let run = Replay {
         stem,
         width: 640,
@@ -32,6 +41,7 @@ fn main() -> Result<()> {
     let mut cfg = Settings {
         storage: dir.path().to_owned(),
         model,
+        quality,
         ..Default::default()
     };
     for (flag, value) in [
@@ -147,18 +157,48 @@ fn main() -> Result<()> {
         "Empty word interval"
     );
     let report = json!({
-        "wall_ms":wall_ms,"startup_ms":live,"drain_ms":m.drain_ms,"elapsed_ms":s.elapsed,"segments":rows.len(),"visual_segments":known,
-        "words":words,"visual_words":visual_words,"first_partial_ms":m.first_partial_ms,"first_final_ms":m.first_final_ms,
-        "max_speaker_probability":peaks,"mean_camera_fps":avg(&fps),"mean_tracking_fps":avg(&tracking),
-        "mean_cpu_pct":avg(&cpu),"max_ram_mib":max_ram,"peak_depth":m.peak_depth,"audio_drops":m.dropped_audio,
-        "video_skips":m.dropped_video,"window_drops":m.dropped_windows,"audio_frames":m.audio_frames,
-        "max_audio_latency_ms":m.max_audio_ms,"av_windows":m.asd_windows,"inferences":m.inference_count,
-        "decode_compute_ms":m.speech_compute_ms,"speech_backend":m.engine,"speech_adapter":m.speech_adapter,"vision_adapter":m.vision_adapter,"asd_backend":m.speaker,"detector_backend":m.detector,
-        "word_lag_p50_ms":m.word_lag_p50_ms,"word_lag_p95_ms":m.word_lag_p95_ms,
-        "word_lag_max_ms":m.word_lag_max_ms,"camera_frames":m.camera_frames,"last_ram_mib":rss_end,
-        "process_cpu_ms_at_last_sample":cpu_ms,"logical_threads":threads,
-        "mean_queue_sample":depth_sum as f64 / depth_samples.max(1) as f64,
-        "final_depth":m.depth,"merged_windows":m.merged_windows
+        "wall_ms": wall_ms,
+        "startup_ms": live,
+        "drain_ms": m.drain_ms,
+        "elapsed_ms": s.elapsed,
+        "segments": rows.len(),
+        "visual_segments": known,
+        "words": words,
+        "visual_words": visual_words,
+        "first_partial_ms": m.first_partial_ms,
+        "first_final_ms": m.first_final_ms,
+        "max_speaker_probability": peaks,
+        "mean_camera_fps": avg(&fps),
+        "mean_tracking_fps": avg(&tracking),
+        "mean_cpu_pct": avg(&cpu),
+        "max_ram_mib": max_ram,
+        "peak_depth": m.peak_depth,
+        "audio_drops": m.dropped_audio,
+        "video_skips": m.dropped_video,
+        "window_drops": m.dropped_windows,
+        "audio_frames": m.audio_frames,
+        "max_audio_latency_ms": m.max_audio_ms,
+        "av_windows": m.asd_windows,
+        "inferences": m.inference_count,
+        "decode_compute_ms": m.speech_compute_ms,
+        "speech_backend": m.engine,
+        "speech_adapter": m.speech_adapter,
+        "vision_adapter": m.vision_adapter,
+        "asd_backend": m.speaker,
+        "detector_backend": m.detector,
+        "word_lag_p50_ms": m.word_lag_p50_ms,
+        "word_lag_p95_ms": m.word_lag_p95_ms,
+        "word_lag_max_ms": m.word_lag_max_ms,
+        "camera_frames": m.camera_frames,
+        "last_ram_mib": rss_end,
+        "process_cpu_ms_at_last_sample": cpu_ms,
+        "logical_threads": threads,
+        "mean_queue_sample": depth_sum as f64 / depth_samples.max(1) as f64,
+        "final_depth": m.depth,
+        "merged_windows": m.merged_windows,
+        "model": cfg.model,
+        "mode": mode,
+        "repeats": repeats
     });
     println!("{report}");
     ensure!(

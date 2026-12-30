@@ -199,3 +199,9 @@
 - Aligned detector and active speaker scheduling to capture time, including mode changes and long frame gaps. Load shedding now respects a user setting below 2.5 Hz. AV evidence checks the actual most recent successful detector time.
 - A detector error invalidates pending enrollment, temporary assignments and crops while keeping the camera preview available. Missing or stale detections cannot establish an empty room. A camera disconnect additionally resets the device state.
 - All 12 engine unit tests passed, including new rate and interrupted tracking cases. Release Clippy passed. Full licensed scenes will be repeated before release.
+
+## Provider and latency comparisons
+
+- Added PowerShell suites for speech and vision timings, replay, generated prompts, FLEURS and endurance. The runner keeps per-job diagnostics and rejects incomplete or mismatched replay reports. Real-time replays now take an explicit quality mode.
+- Small with Vulkan and DirectML saved the first line at 2.90 / 2.86 s in Low latency, 3.50 / 3.54 s in Balanced and 8.89 / 6.08 s in Higher accuracy on the German / English clips. Balanced p95 word lag was 4.70 / 4.86 s. The controlled measurements all used the same 25 Hz replay format.
+- CPU-only Tiny saved a first line at 3.64 / 3.61 s, Base at 4.40 / 4.43 s and Small at 8.61 / 7.79 s. Small took 23.42 s of additional drain on the English clip. All 14 replays had exact transcript reload and no speech or audio drops. The six ASR prompt runs had zero normalized edits. The higher-accuracy human development sample produced 58/634 and 94/753 edits. These tests predate the final cadence change. The full held-out split and endurance run are still pending.
