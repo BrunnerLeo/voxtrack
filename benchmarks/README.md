@@ -2,7 +2,7 @@
 
 These are local measurements of VoxTrack 0.1.0. They describe the test machine and the specified inputs. Room acoustics, speaker visibility, input gain, thermal limits, drivers and concurrent work can change the results.
 
-**On the Radeon 860M, start with Whisper Small Q5 in Balanced mode.** After capture began, the short German and English replays showed a first partial in 1.28–1.43 s and saved the first line in 3.45–3.70 s. Preparing the engine took an additional 1.65–6.56 s. On CPU alone, try Tiny. The first ten seconds of English speech on Small CPU required 24.11 s of extra work at stop.
+**On the Radeon 860M, start with Whisper Small Q5 in Balanced mode.** Across four short German and English replays the first partial appeared 1.28–1.69 s after capture began and the first line was saved after 3.45–4.03 s. Engine preparation took another 1.65–6.56 s. On CPU alone, try Tiny. The first ten seconds of English speech on Small CPU required 24.11 s of extra work at stop.
 
 The two-hour German replay saved 14,400 words and ended with no audio events or lost speech windows. Face detection averaged **9.83 Hz**, below the 10 Hz target. The p95 word lag reached **5.7 s**. The first saved line took 3.80 s. On 1,509 held-out FLEURS recordings, the word error rate was **18.13% for German** and **9.63% for US English**. This measures read speech. A longer two-person test is pending.
 
@@ -13,7 +13,7 @@ The two-hour German replay saved 14,400 words and ended with no audio events or 
 - Benchmarks ran sequentially without other VoxTrack inference jobs during the timing sweep. Ordinary background activity was present. System CPU load includes other processes. A process working set does not include every driver or GPU allocation.
 - Only a short, expressly authorized capture check used the integrated webcam and microphone. It discarded input in memory. All model tests used the [documented licensed and generated inputs](../tests/README.md#inputs-and-credits). No test recording, personal data or transcript text is included with these results.
 
-The Windows packages, standard tests, native QA and scene checks used [revision 3e1e2bc](https://github.com/BrunnerLeo/voxtrack/tree/3e1e2bcd4bd1394280b0007647f808a5d35d2dc6). The timing, one-person replay and held-out speech runs used [8ce7800](https://github.com/BrunnerLeo/voxtrack/tree/8ce7800f4a85bfaab46288b3fafc7580a5b0b4da), which adds measurement code and reuses an existing build shell. Application code and dependency versions are identical. The development speech sample used [10d2bc9](https://github.com/BrunnerLeo/voxtrack/tree/10d2bc97d223719b377a3dce1e2ec09b1d1e95cd), with the same speech decoder and windowing policy. The development Balanced run recorded a modified worktree. The reported held-out scores use the clean checkout. Hardware capture, desktop QA, model timings and engine replay are separate experiments. The [one-person replay checkpoints](endurance-minutes.csv) contain aggregate counters and timings.
+The Windows packages, standard tests, native QA and scene checks used [revision 3e1e2bc](https://github.com/BrunnerLeo/voxtrack/tree/3e1e2bcd4bd1394280b0007647f808a5d35d2dc6). The speech timings, short model replays, one-person endurance run and held-out speech tests used [8ce7800](https://github.com/BrunnerLeo/voxtrack/tree/8ce7800f4a85bfaab46288b3fafc7580a5b0b4da), which adds measurement code and reuses an existing build shell. Application code and dependency versions are identical. The tracking-rate trials use a [later benchmark](https://github.com/BrunnerLeo/voxtrack/tree/11067140252d62e2c071ec3bb5436e72f823d898) that exposes the existing face detection setting. The earlier development mode comparison used [10d2bc9](https://github.com/BrunnerLeo/voxtrack/tree/10d2bc97d223719b377a3dce1e2ec09b1d1e95cd). Its Balanced run was recorded with a modified worktree. The later model comparison repeats that configuration in the clean 8ce7800 checkout. Hardware capture, desktop QA, model timings and engine replay are separate experiments. The [one-person replay checkpoints](endurance-minutes.csv) contain aggregate data only.
 
 ## What the numbers mean
 
@@ -122,6 +122,22 @@ The additional audio-only SAPI prompts had 30 German and 32 English reference wo
 | Balanced | 1.34 / 2.09 | 3.35 / 3.61 | 0 / 0 |
 | Higher accuracy | 2.44 / 2.31 | 5.79 / 4.28 | 0 / 1 |
 
+### Live latency by model
+
+In a separate sweep, each model processed the same ten-second German and English inputs through the whole engine, including the video and database workers. All used Balanced mode, automatic language selection, Radeon Vulkan, DirectML and the default 12 Hz detection request. The order was Tiny through Large v3 Turbo, German then English, one process per clip. Each cell gives German / English in seconds. The first partial and first saved line are timed from capture. Add preparation time for an estimate from startup.
+
+| Q5 model | Preparation | First partial | First saved | P95 word lag | Drain |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tiny | 1.91 / 1.84 | 1.34 / 1.23 | 3.21 / 3.16 | 3.90 / 2.90 | 0.16 / 0.27 |
+| Base | 1.88 / 1.58 | 1.40 / 1.32 | 3.39 / 3.22 | 4.00 / 3.00 | 0.11 / 0.62 |
+| Small | 3.51 / 2.30 | 1.69 / 1.44 | 4.03 / 3.80 | 5.30 / 4.40 | 0.14 / 2.03 |
+| Medium | 4.79 / 3.27 | 1.90 / 1.76 | 5.23 / 5.21 | 7.90 / 7.10 | 1.29 / 8.57 |
+| Large v3 Turbo | 4.02 / 4.02 | 2.11 / 2.11 | 7.05 / 7.13 | 8.00 / 11.80 | 1.35 / 10.74 |
+
+All ten runs received full inputs, drained the queue, reopened the saved transcript and reported no audio events or lost speech windows. Whole-system CPU usage averaged 69.0% to 90.0% across the runs. Load, thermal conditions and disk caching varied. These short clips can reveal a slow configuration but cannot establish long-term performance.
+
+For live use on this ThinkPad, **Small** kept first-line latency close to four seconds across both sweeps and made fewer errors than Tiny or Base on the [development sample](#model-choice-on-the-development-sample). **Medium** and **Large v3 Turbo** took over five and seven seconds respectively to save the first line. They also needed another 8.57 and 10.74 seconds after the ten-second English input ended. The timing of isolated ten-second decodes alone understates the cost of processing overlapping windows and live partials.
+
 ## Word accuracy
 
 The [corpus scorer](corpus.rs) uses FLEURS German and US English read speech. The [test guide](../tests/README.md#speech-accuracy-controls) describes the source revision, credits, sampling formula and normalization. Each utterance starts a new VAD and stitcher. The evaluator measures final words before editing. It skips waiting for real time and partial calls. Automatic detection remains enabled for each inference. Edit counts are summed over the reference words in the selected split. These results have a different scope from conversational ASR or diarization benchmarks.
@@ -148,6 +164,25 @@ After fixing the decoder and overlap settings, we evaluated all 1,509 recordings
 | US English | 647 | 14,571 | 868 | 163 | 372 | 1,403 | **9.63%** |
 
 The pooled rate was 14.41% (4,796 edits across 33,282 reference words). All recordings produced text. Of 5,029 decoder calls, 4,848 returned the expected language. Individual recordings can require several calls. The wall time inside the scorer was 129.8 minutes. This offline measurement excludes real-time pacing, live partials, camera inference and speaker assignment. FLEURS uses read speech. Meeting crosstalk, accents, names and German compounds can have different error rates.
+
+### Model choice on the development sample
+
+After the held-out evaluation, we compared the five models on the same 32 development clips per language. The first five rows use automatic language selection. Only the last row gives Whisper the known language for each recording. All ran on the Radeon through Vulkan. No final speech window used a reduced encoder context. The sample is small and was used during development. Treat differences as a guide to testing on your own material.
+
+| Q5 model, Balanced | German edits / WER | US English edits / WER | Pooled WER | Decode / audio |
+| --- | ---: | ---: | ---: | ---: |
+| Tiny | 227 / 35.80% | 161 / 21.38% | 27.97% | 0.099× |
+| Base | 158 / 24.92% | 118 / 15.67% | 19.90% | 0.162× |
+| Small | 66 / 10.41% | 90 / 11.95% | 11.25% | 0.392× |
+| Medium | 47 / 7.41% | 97 / 12.88% | 10.38% | 0.797× |
+| Large v3 Turbo | 55 / 8.68% | 78 / 10.36% | 9.59% | 1.201× |
+| Small, language specified | 63 / 9.94% | 91 / 12.08% | 11.10% | 0.228× |
+
+The last column divides total decode time by the 690.2 seconds of audio in the two development subsets. A ratio above 1 means that final speech decoding alone took longer than the recordings. This workload includes overlapping windows, skips live partials and runs with no video. See the [whole-engine comparison](#live-latency-by-model) for the delay before text appeared while video was running.
+
+Small reproduced the earlier Balanced counts of 66 German and 90 English edits in a clean checkout. Specifying the language saved substantial decoder time in this run and changed the combined error count by just two words, from 156 to 154. If everyone speaks one language, try choosing it in advance. Keep automatic selection for mixed-language meetings.
+
+Medium had the fewest German edits. Large v3 Turbo had the fewest US English and pooled edits, yet its German result included 40 deletions compared with nine for Small. These differences come from one development sample. The only model scored on the full held-out split was Small with automatic language selection.
 
 ## Speaker checks
 
@@ -238,16 +273,30 @@ $env:VOXTRACK_FIXTURES = Join-Path $root 'media'
 $env:VOXTRACK_REFERENCE_DIR = Join-Path $root 'synthetic'
 $env:VOXTRACK_FLEURS = Join-Path $root 'fleurs'
 cargo run --frozen --release -p inference --example models -- verify $env:VOXTRACK_MODELS tiny base small medium large-v3-turbo yunet sface light-asd
-.\benchmarks\run.ps1 -Suite Timings
-.\benchmarks\run.ps1 -Suite Replay -Backend cpu -Vision cpu -Model base
-.\benchmarks\run.ps1 -Suite Prompts
-.\benchmarks\run.ps1 -Suite Corpus -Split dev -Limit 32
-.\benchmarks\run.ps1 -Suite Corpus -Split test -Limit 0
+$models = 'tiny','base','small','medium','large-v3-turbo'
 $report = Join-Path $root 'run-01'
 .\tests\fixtures.ps1 -Folder $env:VOXTRACK_FIXTURES -FFmpeg ffmpeg.exe -Meeting
 $previous = $env:VOXTRACK_TEST_DETECTION_HZ
 try {
     $env:VOXTRACK_TEST_DETECTION_HZ = '12'
+    .\benchmarks\run.ps1 -Suite Timings -Vision gpu
+    foreach ($mode in 'balanced','fast','accurate') {
+        .\benchmarks\run.ps1 -Suite Replay -Mode $mode -Vision gpu
+        .\benchmarks\run.ps1 -Suite Corpus -Mode $mode -Split dev -Limit 32
+    }
+    .\benchmarks\run.ps1 -Suite Replay -Vision cpu
+    foreach ($model in 'tiny','base','small') {
+        .\benchmarks\run.ps1 -Suite Replay -Backend cpu -Vision cpu -Model $model
+    }
+    .\benchmarks\run.ps1 -Suite Prompts
+    .\benchmarks\run.ps1 -Suite Corpus -Split test -Limit 0
+    foreach ($model in $models) {
+        .\benchmarks\run.ps1 -Suite Corpus -Model $model -Split dev -Limit 32
+    }
+    .\benchmarks\run.ps1 -Suite Corpus -Model small -Split dev -Limit 32 -Language fixed
+    foreach ($model in $models) {
+        .\benchmarks\run.ps1 -Suite Replay -Model $model -Vision gpu
+    }
     .\benchmarks\run.ps1 -Suite Endurance -Vision gpu -Repeats 720 -Output "$report\solo"
     $env:VOXTRACK_TEST_DETECTION_HZ = '15'
     .\benchmarks\run.ps1 -Suite Meeting -Vision gpu -Mode fast -Repeats 120 -Output "$report\pair"

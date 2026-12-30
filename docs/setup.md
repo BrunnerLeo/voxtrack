@@ -48,7 +48,11 @@ For offline transfer, copy the exact files from another installation’s `models
 
 ### Speed and accuracy
 
-Try **Balanced** first. **Low latency** updates partials more often and uses shorter speech windows. All modes keep full encoder context for the saved text. **Higher accuracy** uses longer windows and beam search, which can increase latency considerably. Compare [actual benchmark results](../benchmarks/README.md) before choosing a larger model. Speech and vision providers are independent. For CPU-only live work try **Tiny** first, then compare Base on your own inputs. The measured Small CPU path can fall far behind. Lowering face detection and active speaker frequency also frees up compute capacity. CPU-safe mode temporarily overrides both provider settings. Restart normally to use the saved choices. Start the next session after changing capture or inference settings.
+Start with **Whisper Small** and **Balanced** on the Radeon 860M. **Low latency** updates partials more often and uses shorter speech windows. All modes keep full encoder context for the saved text. **Higher accuracy** uses longer windows and beam search, which can increase latency considerably.
+
+If one language is used throughout, choose it in advance. On a [64-clip sample](../benchmarks/README.md#model-choice-on-the-development-sample), specifying the language reduced Small’s total decode time from 271 to 157 seconds, with a similar word error rate. Compare [live delay by model](../benchmarks/README.md#live-latency-by-model) before choosing a larger model.
+
+Speech and vision providers are independent. For CPU-only live work try **Tiny** first, then compare Base on your own inputs. The measured Small CPU path can fall far behind. Lowering face detection and active speaker frequency also frees up compute capacity. CPU-safe mode temporarily overrides both provider settings. Restart normally to use the saved choices. Start the next session after changing capture or inference settings.
 
 On the Radeon 860M, check **Performance → Preview · tracking** during speech. If tracking stays below 10 fps while the speech queue is short, try **Settings → Face detection frequency → 15 Hz** for the next session. In [four short trials](../benchmarks/README.md#adjusting-the-face-detection-frequency) this delivered 11.04–12.61 detections per second under load. The default is 12 Hz. Watch the queue and dropped video count. Reduce the frequency if transcription starts falling behind.
 

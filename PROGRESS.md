@@ -287,3 +287,9 @@
 - All eight [two-minute trials](benchmarks/README.md#adjusting-the-face-detection-frequency) delivered complete input and drained the speech queue without a reported audio event or lost final window. At the 15 Hz setting all four trials averaged over 10 completed detections/s (11.04–12.61 Hz). At 12 Hz, one in four did (9.49–10.49 Hz).
 - In the four runs with alternating speakers, none of the stable words had a wrong-side label. The higher rate did not consistently assign more words. The default remains 12 Hz. Setup and troubleshooting now explain when to try 15 Hz and what to monitor.
 - All 78 internal documentation links resolved. The example commands parsed successfully. Comparisons across the speech models and the two-hour speaker handover test remain in progress.
+
+## Choosing a speech model on the Radeon 860M
+
+- All ten additional whole-engine replays completed with full input and no lost speech. The four short Balanced Small runs across both sweeps saved a first line 3.45–4.03 s after capture began. Medium required 5.21–5.23 s and Large v3 Turbo 7.05–7.13 s on the same pair of inputs. Small remains the starting recommendation for live use.
+- The [model comparison](benchmarks/README.md#model-choice-on-the-development-sample) covers 64 development recordings in six configurations. Automatic Small reproduced the earlier edit counts in a clean checkout. Providing the language reduced decode time from 271 to 157 seconds. Turbo had the fewest pooled edits but took longer than the recordings to decode. Only Small was evaluated on the full held-out split.
+- All 84 local documentation links resolved. The reproduction commands parsed successfully. The original 13 package and payload checksums still match. No application code changed. The repeated bilingual two-person session is the remaining load test.
