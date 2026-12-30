@@ -10,6 +10,35 @@ struct Layout {
     entries: Vec<(usize, f32, f32)>,
     height: f32,
 }
+impl Layout {
+    /// Shift-click operates on consecutive visible search results. The source
+    /// row numbers can contain gaps where another speaker was filtered out.
+    fn select(
+        &self,
+        selected: &mut BTreeSet<usize>,
+        anchor: &mut Option<usize>,
+        index: usize,
+        shift: bool,
+    ) {
+        let find = |target| self.entries.binary_search_by_key(&target, |e| e.0).ok();
+        if shift
+            && let Some(from) = anchor.and_then(find)
+            && let Some(to) = find(index)
+        {
+            selected.extend(
+                self.entries[from.min(to)..=from.max(to)]
+                    .iter()
+                    .map(|e| e.0),
+            );
+            *anchor = Some(index);
+        } else if selected.remove(&index) {
+            *anchor = None;
+        } else {
+            selected.insert(index);
+            *anchor = Some(index);
+        }
+    }
+}
 #[derive(Default)]
 pub(super) struct Transcript {
     pub session: Option<Session>,
@@ -31,7 +60,12 @@ impl Transcript {
             ..Default::default()
         }
     }
+    pub fn clear_selection(&mut self) {
+        self.selected.clear();
+        self.anchor = None;
+    }
     pub fn invalidate(&mut self) {
+        self.clear_selection();
         self.layout = Layout::default();
     }
     pub fn playing(&self) -> bool {
@@ -241,7 +275,7 @@ impl Desktop {
                 "Find text, a speaker or a time",
             );
             if response.changed() {
-                doc.selected.clear();
+                doc.clear_selection();
             }
             if glyph(
                 ui,
@@ -270,7 +304,7 @@ impl Desktop {
                 ic::X,
                 "Clear selection",
             ) {
-                doc.selected.clear();
+                doc.clear_selection();
             }
             text(
                 ui,
@@ -364,7 +398,7 @@ impl Desktop {
                 galley,
                 p.muted,
             );
-        } else if doc.layout.entries.is_empty() && partial.is_empty() {
+        } else if doc.layout.entries.is_empty() && (partial.is_empty() || !doc.query.is_empty()) {
             centered(
                 ui,
                 viewport.center(),
@@ -497,20 +531,17 @@ impl Desktop {
                     let resp = hit(ui, body, ("row", idx)).union(hit(ui, lhs, ("who", idx)));
                     if resp.clicked() {
                         let shift = ui.input(|i| i.modifiers.shift);
-                        if shift && let Some(anchor) = doc.anchor {
-                            doc.selected.extend(anchor.min(idx)..=anchor.max(idx));
-                        } else if !doc.selected.remove(&idx) {
-                            doc.selected.insert(idx);
-                        }
-                        doc.anchor = Some(idx);
+                        layout.select(&mut doc.selected, &mut doc.anchor, idx, shift);
                     }
                     if resp.double_clicked() {
                         doc.selected.clear();
                         doc.selected.insert(idx);
+                        doc.anchor = Some(idx);
                         action = Some(Action::Edit);
                     }
                     if resp.secondary_clicked() {
                         doc.selected.insert(idx);
+                        doc.anchor = Some(idx);
                         action = Some(Action::Correct);
                     }
                     hline(ui, strip, row.bottom(), tint(p.line, 165));
@@ -651,5 +682,84 @@ impl Desktop {
             }
             None => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shift_ranges_follow_visible_rows_in_both_directions() {
+        let layout = Layout {
+            entries: [0, 3, 5, 6, 12]
+                .into_iter()
+                .map(|id| (id, 0., 20.))
+                .collect(),
+            ..Default::default()
+        };
+        for (start, end) in [(3, 12), (12, 3)] {
+            let mut selected = BTreeSet::new();
+            let mut anchor = None;
+            layout.select(&mut selected, &mut anchor, start, false);
+            layout.select(&mut selected, &mut anchor, end, true);
+            assert_eq!(selected, BTreeSet::from([3, 5, 6, 12]));
+            assert_eq!(anchor, Some(end));
+            layout.select(&mut selected, &mut anchor, end, false);
+            assert!(!selected.contains(&end));
+            assert_eq!(anchor, None);
+        }
+    }
+    #[test]
+    fn two_hours_of_rows_keep_search_and_time_navigation_consistent() {
+        let mut doc = Transcript::default();
+        for i in 0..3600 {
+            doc.rows.push(Segment {
+                start: i * 2000,
+                end: i * 2000 + 1700,
+                text: if i % 4 == 2 {
+                    "Zurück zum ersten Punkt."
+                } else {
+                    "Second item."
+                }
+                .into(),
+                speaker: Speaker::temporary(i % 2 + 1),
+                ..Default::default()
+            });
+        }
+        let ctx = Context::default();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            doc.sync_layout(ui, 490.);
+            assert_eq!(doc.layout.entries.len(), 3600);
+            let height = doc.layout.height;
+            doc.sync_layout(ui, 490.);
+            assert_eq!(doc.layout.height, height);
+            doc.query = "ZURÜCK".into();
+            doc.sync_layout(ui, 490.);
+            assert_eq!(doc.layout.entries.len(), 900);
+            doc.query = "person 2".into();
+            doc.sync_layout(ui, 330.);
+            assert_eq!(doc.layout.entries.len(), 1800);
+            doc.query = "01:59:58".into();
+            doc.sync_layout(ui, 330.);
+            assert_eq!(doc.layout.entries.len(), 1);
+            assert_eq!(doc.layout.entries[0].0, 3599);
+            doc.jump_to_time(3_602_321, Path::new("."), false).unwrap();
+            assert!(doc.query.is_empty() && !doc.playing());
+            assert_eq!(doc.jump, Some(1801));
+            assert_eq!(doc.position, 3_602_000);
+        });
+    }
+    #[test]
+    fn clearing_and_invalidating_forget_previous_range_starts() {
+        let mut doc = Transcript::default();
+        doc.layout.entries = vec![(2, 0., 20.), (7, 20., 20.), (12, 40., 20.)];
+        doc.layout
+            .select(&mut doc.selected, &mut doc.anchor, 2, false);
+        doc.clear_selection();
+        doc.layout
+            .select(&mut doc.selected, &mut doc.anchor, 12, true);
+        assert_eq!(doc.selected, BTreeSet::from([12]));
+        doc.invalidate();
+        assert!(doc.selected.is_empty() && doc.anchor.is_none());
     }
 }

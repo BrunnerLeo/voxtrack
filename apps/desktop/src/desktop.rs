@@ -290,8 +290,10 @@ impl Desktop {
             self.persist();
         }
         if let Some(run) = &self.run {
-            let monitor = run.monitor();
+            // Once the worker reports completion, read its terminal state and
+            // all remaining lines together before retiring this engine.
             let done = run.is_done();
+            let monitor = run.monitor();
             let problem = run.problem();
             let rows = run.new_segments(self.transcript.rows.len());
             if let Some(frame) = run.preview()

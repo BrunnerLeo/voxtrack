@@ -622,7 +622,7 @@ impl Desktop {
                         })
                         .collect();
                     self.apply_edits(edits)?;
-                    self.current().selected.clear();
+                    self.current().clear_selection();
                     *close = true;
                 }
             }

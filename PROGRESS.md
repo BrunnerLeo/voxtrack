@@ -164,3 +164,9 @@
 - The performance dialog now distinguishes the duration of one decode from the delay between a word ending and its durable autosave. The latter uses a fixed-size distribution with 100 ms bins and an overflow bin. The benchmark includes final worker drain, per-process CPU time and complete frame counts.
 - Release Clippy, 64 active workspace tests and four additional benchmark tests passed. Native replay and editing QA passed at 800 × 590 and 1260 × 806. Mean repaint rates were 119.99 and 120.00 FPS, with 95th-percentile frame intervals of 9.07 and 9.04 ms during recording after two seconds.
 - First nonempty partials for the separate German and English AV replays arrived at 1.55 and 1.42 s of capture. First committed lines arrived at 3.58 and 3.57 s. Startup took about 2 s separately. P95 word lag reached the 4.9 and 5.0 s bins. Both runs processed all 625 audio blocks and 250 frames, and each reloaded exactly what was saved. Longer-duration testing is pending.
+
+## Filtered transcript editing
+
+- Shift-click ranges now follow the visible search matches in either direction. Clearing selection and changing a filter drop the old anchor. Hidden intervening lines can no longer be changed by a range action. The no-results message also appears while live partial speech is available.
+- The desktop checks worker completion before taking its last monitor snapshot so a terminal error cannot disappear in a race. All six desktop tests passed, including a 3,600-row, two-hour synthetic layout, German search, speaker filter, time navigation and range regression tests. Release Clippy passed.
+- A separate low-latency evaluation exposed 60.4% German and 39.8% English word error on the development sample. The original shortened encoder setting needs revision for final lines. Balanced is the current recommended mode.
