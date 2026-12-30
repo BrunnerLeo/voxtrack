@@ -10,7 +10,7 @@ pub(super) struct Devices {
 pub(super) enum Message {
     Scanned(Devices, Vec<String>),
     Installed(Result<Vec<String>>),
-    History(i64, Result<Vec<Segment>>),
+    History(u64, i64, Result<Vec<Segment>>),
     Exported(Result<PathBuf>),
 }
 #[derive(Default)]
@@ -79,7 +79,11 @@ impl Desktop {
                         Err(e) => self.error(e),
                     }
                 }
-                Message::History(id, result) => {
+                Message::History(request, id, result) => {
+                    // Ignore late loads after navigation, another click or a folder switch.
+                    if request != self.history_request || self.page != Page::History {
+                        continue;
+                    }
                     if let Some(info) = self.history.iter().find(|s| s.id == id).cloned() {
                         match result {
                             Ok(rows) => {
@@ -144,12 +148,14 @@ impl Desktop {
             self.set_page(Page::Studio);
             return;
         }
+        self.history_request = self.history_request.wrapping_add(1);
+        let request = self.history_request;
         let root = self.cfg.storage.clone();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.runtime.spawn_blocking(move || {
             let rows = session_store::Store::open(&root).and_then(|s| s.load(id));
-            let _ = tx.send(Message::History(id, rows));
+            let _ = tx.try_send(Message::History(request, id, rows));
             ctx.request_repaint();
         });
     }

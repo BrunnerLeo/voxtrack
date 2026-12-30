@@ -26,6 +26,7 @@ mod navigation;
 mod pages;
 #[cfg(feature = "qa")]
 mod qa;
+mod storage;
 mod studio;
 mod transcript;
 use background::{Devices, Message, Transfer};
@@ -75,6 +76,9 @@ pub struct Desktop {
     last_meter: Instant,
     last_saved: Option<ProfileId>,
     sample_target: Option<ProfileId>,
+    storage_error: Option<String>,
+    storage_lock: Option<std::fs::File>,
+    history_request: u64,
     #[cfg(feature = "qa")]
     qa: Option<qa::Review>,
 }
@@ -88,17 +92,7 @@ impl Desktop {
         let qa = qa::Review::from_env(&mut cfg_path)?;
         #[cfg(not(feature = "qa"))]
         let _ = &mut cfg_path;
-        let (cfg, toast) = match Settings::load(&cfg_path) {
-            Ok(settings) => (settings, None),
-            Err(e) => (
-                Settings::default(),
-                Some((
-                    format!("Settings could not be loaded. {e:#}"),
-                    true,
-                    Instant::now(),
-                )),
-            ),
-        };
+        let cfg = Settings::default();
         let theme = Theme::new(cfg.light);
         theme.apply(ctx);
         let logo = image::load_from_memory(crate::LOGO)?.into_rgba8();
@@ -142,25 +136,33 @@ impl Desktop {
             history: vec![],
             profiles: vec![],
             dialog: None,
-            toast,
+            toast: None,
             config_dirty: None,
             fps: (Instant::now(), 0, 0.),
             active_input: vec![0.; 42],
             last_meter: Instant::now(),
             last_saved: None,
             sample_target: None,
+            storage_lock: None,
+            storage_error: None,
+            history_request: 0,
             #[cfg(feature = "qa")]
             qa,
         };
-        app.open_storage()?;
+        app.restore_storage(ctx);
         app.scan(ctx);
         Ok(app)
     }
     fn open_storage(&mut self) -> Result<()> {
-        std::fs::create_dir_all(&self.cfg.storage)?;
+        let lease = storage::acquire(&self.cfg.storage)?;
         let sessions = session_store::Store::open(&self.cfg.storage)?;
-        sessions.prune_recordings(self.cfg.retention_days)?;
+        if let Err(e) = sessions.prune_recordings(self.cfg.retention_days) {
+            self.error(format!(
+                "Some expired recordings could not be removed. {e:#}"
+            ));
+        }
         self.history = sessions.history()?;
+        self.storage_lock = Some(lease);
         self.refresh_models();
         if let Err(e) = self.refresh_profiles() {
             self.error(e);
@@ -260,6 +262,7 @@ impl Desktop {
     }
     fn set_page(&mut self, new: Page) {
         if self.page != new {
+            self.history_request = self.history_request.wrapping_add(1);
             self.review.stop_playback();
             self.transcript.stop_playback();
             self.page = new;
@@ -472,6 +475,14 @@ impl eframe::App for Desktop {
         }
         let full = ui.max_rect();
         ui.painter().rect_filled(full, 0, self.theme.bg);
+        if self.storage_error.is_some() {
+            self.recover_storage(ui);
+            self.dialogs(ui.ctx());
+            self.message_overlay(ui, full);
+            #[cfg(feature = "qa")]
+            self.check_render(ui.ctx());
+            return;
+        }
         let body = self.navigation(ui, full);
         match self.page {
             Page::Studio => self.studio(ui, body),

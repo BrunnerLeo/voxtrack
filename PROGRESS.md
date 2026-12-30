@@ -125,3 +125,8 @@
 - Two simultaneous tracks claiming the same participant now lose the automatic name. A single explicit user correction takes precedence. Overlapping AV windows cannot attach a newly accepted name to observations earlier than the match. A missed detection breaks visual identity continuity even when the geometric tracking ID survives.
 - Rejected embedding vectors and the preallocated SFace input are cleared on validation failures. Overlapping new tracks are marked ambiguous from their first frame.
 - 56 active release tests passed. All three licensed scenario tests passed again in 113.84 s. Four of seven transcript segments acquired the expected saved name. No wrong-side activation was seen in stable intervals of the alternating and three-person composites. The overlap scene activated both faces together. These controls have limited scope.
+
+## Desktop recovery
+
+- The desktop now reserves its active storage folder. A lock conflict or inaccessible folder opens a recovery view with retry and alternate-folder options. Invalid settings no longer silently reset storage. A failed retention pass is reported separately so history stays accessible. Stale history requests cannot replace a different open document after a folder switch.
+- Verified exclusive access and release on temporary folders. Native QA deliberately held a second lock, clicked Try again after release and completed the full preview, record, edit and export-dialog flow. Both compact and regular layouts passed, including a storage path containing spaces, German and Japanese characters. Release Clippy passed.

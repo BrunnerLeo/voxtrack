@@ -13,6 +13,7 @@ pub(super) struct Review {
     static_only: bool,
     frames: Vec<f32>,
     captured: bool,
+    hold_storage: Option<std::fs::File>,
     preview_clicked: bool,
     events: std::collections::VecDeque<egui::Event>,
 }
@@ -43,7 +44,9 @@ impl Review {
         if !static_only {
             replay.validate(true)?;
         }
+        let hold_storage = Some(storage::acquire(&dir.join("data"))?);
         Ok(Some(Self {
+            hold_storage,
             replay: Some(replay),
             dir,
             index: 0,
@@ -146,8 +149,24 @@ impl Desktop {
                 }
             };
         }
+        if q.hold_storage.is_some() {
+            ensure!(
+                self.storage_error.is_some() && self.storage_lock.is_none(),
+                "Second writer should be blocked"
+            );
+            snapshot!("recovery");
+            q.hold_storage.take();
+            q.click(ctx, "retry-storage")?;
+            q.captured = false;
+            q.due = Instant::now() + Duration::from_millis(220);
+            return Ok(());
+        }
         match q.index {
             0 => {
+                ensure!(
+                    self.storage_error.is_none() && self.storage_lock.is_some(),
+                    "Storage retry failed"
+                );
                 snapshot!("initial");
                 q.click(ctx, "Models")?;
             }

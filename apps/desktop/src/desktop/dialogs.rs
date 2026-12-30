@@ -814,10 +814,14 @@ impl Desktop {
         let mut next = self.cfg.clone();
         next.storage = root.to_owned();
         next.validate()?;
+        let lease = storage::acquire(root)?;
         let profiles = identity_store::Store::open(root)?.list()?;
         let sessions = session_store::Store::open(root)?;
         let history = sessions.history()?;
         next.save(&self.cfg_path)?;
+        self.history_request = self.history_request.wrapping_add(1);
+        self.storage_lock = Some(lease);
+        self.storage_error = None;
         self.cfg = next;
         self.config_dirty = None;
         self.cache.clear();
