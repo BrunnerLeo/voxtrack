@@ -49,3 +49,8 @@
 
 - Word-level grouping uses a shared monotonic session clock. The timeline resolves overlapping windows by context quality and suppresses conflicting identities. Empty or low-quality observations cannot create a named speaker.
 - Eight integration scenarios passed at the evidence level including three visible faces, simultaneously active faces, unknown/off-camera behavior and 180,000 synthetic observations spanning two hours. This is not a two-hour physical capture test. Optional acoustic diarization is deferred.
+
+## Participants and at-rest protection
+
+- Protected local profile rows, explicit consent requirement, four-sample minimum, sample consistency and a 24-sample cap. Two-step schema migration, rename, recognition toggle, add samples, delete and clear implemented.
+- Three Windows tests passed for authentication failures, database upgrades, repeated enrollment, reboot-like reopen, disable and deletion. SQLite uses secure_delete and rollback journals. Non-Windows builds require a separate user-provided 32-byte key. Hardware sign-in and Linux testing remain outside this run.
