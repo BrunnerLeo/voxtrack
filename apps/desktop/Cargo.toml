@@ -1,0 +1,36 @@
+[package]
+name = "voxtrack"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+audio-capture.workspace = true
+common.workspace = true
+crossbeam-channel.workspace = true
+eframe.workspace = true
+engine.workspace = true
+face-recognition.workspace = true
+identity-store.workspace = true
+image.workspace = true
+inference.workspace = true
+parking_lot.workspace = true
+rfd.workspace = true
+serde_json.workspace = true
+session-store.workspace = true
+synchronization.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+transcription.workspace = true
+video-capture.workspace = true
+egui-phosphor = "0.15"
+
+[features]
+vulkan = ["engine/vulkan"]
+qa = []
+
+[build-dependencies]
+winresource = "0.1.34"
+image = { version = "0.25", default-features = false, features = ["png","ico"] }

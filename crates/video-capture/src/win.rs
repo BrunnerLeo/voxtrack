@@ -58,6 +58,25 @@ fn groups() -> Result<Vec<(Camera, MediaFrameSourceGroup)>> {
             ));
         }
     }
+    // Some ThinkPads enumerate virtual camera groups before their RGB sensor.
+    // Keep explicit device IDs unchanged and make the automatic choice predictable.
+    list.sort_by_key(|(c, _)| {
+        let name = c.name.to_ascii_lowercase();
+        if name.contains("integrated camera") || name.contains("built-in") {
+            0
+        } else if name.contains("cameragroup") {
+            2
+        } else {
+            1
+        }
+    });
+    let names: Vec<_> = list.iter().map(|(c, _)| c.name.clone()).collect();
+    for (i, (cam, _)) in list.iter_mut().enumerate() {
+        if names.iter().filter(|n| **n == cam.name).count() > 1 {
+            let number = 1 + names[..i].iter().filter(|n| **n == cam.name).count();
+            cam.name = format!("{} ({number})", cam.name);
+        }
+    }
     Ok(list)
 }
 pub fn cameras() -> Result<Vec<Camera>> {
@@ -100,7 +119,12 @@ fn copy_bgra(
             .get(i..i + width * 4)
             .context("Unexpected camera buffer pitch")?;
         let dst = &mut out[y * width * 3..(y + 1) * width * 3];
-        for (src, dst) in src.chunks_exact(4).zip(dst.chunks_exact_mut(3)) {
+        for (src, dst) in src
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dst.as_chunks_mut::<3>().0.iter_mut())
+        {
             dst.copy_from_slice(&[src[2], src[1], src[0]]);
         }
     }

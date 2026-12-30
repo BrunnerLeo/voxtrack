@@ -62,7 +62,7 @@ impl Mfcc {
             previous = x;
         }
         let mut data = [Complex::default(); 512];
-        for (n, row) in output.chunks_exact_mut(13).enumerate() {
+        for (n, row) in output.as_chunks_mut::<13>().0.iter_mut().enumerate() {
             for (dst, s) in data[..400].iter_mut().zip(&self.signal[n * 160..]) {
                 *dst = Complex::new(*s, 0.);
             }

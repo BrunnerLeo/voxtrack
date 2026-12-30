@@ -124,7 +124,7 @@ impl Crops {
         }
         let mut index = 0;
         let mut good = 0;
-        for (i, dst) in out.chunks_exact_mut(PLANE).enumerate() {
+        for (i, dst) in out.as_chunks_mut::<PLANE>().0.iter_mut().enumerate() {
             let target = start + i as Ms * PERIOD + PERIOD / 2;
             while index + 1 < self.frames.len()
                 && self.frames[index + 1].0.abs_diff(target) < self.frames[index].0.abs_diff(target)
@@ -196,10 +196,10 @@ impl Classifier {
 /// plausible audiovisual frames (200 ms). Retain scores below threshold as uncertainty.
 pub fn smooth(scores: &[f32; FRAMES], voice: &[f32; FRAMES]) -> [f32; FRAMES] {
     let mut p = [0f32; FRAMES];
-    for i in 0..FRAMES {
+    for (i, probability) in p.iter_mut().enumerate() {
         let range = i.saturating_sub(2)..(i + 3).min(FRAMES);
         if voice[range.clone()].iter().any(|v| *v >= 0.5) {
-            p[i] = scores[range.clone()].iter().sum::<f32>() / range.len() as f32;
+            *probability = scores[range.clone()].iter().sum::<f32>() / range.len() as f32;
         }
     }
     let mut run = 0;

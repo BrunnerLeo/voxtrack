@@ -1,5 +1,6 @@
 //! The CPAL callback only mixes into stack packets and pushes to a preallocated ring.
 //! DSP, voice detection and disk I/O happen outside the device callback.
+pub mod playback;
 use anyhow::{Context, Result, bail, ensure};
 use common::{Clock, Ms, RATE, samples_ms};
 use cpal::{

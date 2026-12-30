@@ -245,6 +245,9 @@ pub fn text(words: &[Word]) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+pub fn init_logging() {
+    whisper_rs::install_logging_hooks();
+}
 
 #[cfg(test)]
 mod tests {

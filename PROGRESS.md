@@ -66,3 +66,9 @@
 - Three lifecycle/config tests passed. Realtime German and English ten-second RGB/PCM fixture replays reached encrypted autosave, reload and clean shutdown. Small Q5 with Vulkan/DirectML delivered first partials in 1.35/1.32 s and first finals in 3.67/3.59 s after capture started. Both reported zero dropped audio or speech windows. Visual assignments covered 17/20 and 35/38 decoded words. Coverage is not accuracy.
 - Initial replay ran tracking below 10 Hz. Preserving scheduler phase raised measured tracking above 12 Hz on the 25 FPS fixtures. Shortened the first balanced window to improve finalization latency.
 - Native desktop, sustained evaluation and packaged release still in progress.
+
+## Desktop integration
+
+- Connected the Studio, Participants, History, Models and Settings views, including opt-in audio retention and timestamped WAV playback. The UI offers camera preview, explicit face enrollment, per-track correction, batch text/speaker editing, search, export, settings, and live performance statistics. Windows automatic camera selection prefers the integrated sensor.
+- Native Windows QA replay at 1260×806 and 800×590 exercised rendering, local model loading, real inference, shutdown, reopen and two-line edit persistence. Verified compact dark/light layouts and fixed an icon font collision. The QA feature uses separate storage and a file replay. It is excluded from distribution.
+- 42 tests passed in the Vulkan/QA release workspace, plus formatting and Clippy with warnings denied. The compact replay averaged 51.7 redraws/s while competing with another replay and builds. Isolated benchmarks, interaction tests, real output-device playback, deployment and documentation remain to check.
