@@ -16,3 +16,9 @@
 
 - Four tests passed for UTF-8 token joining, partial/final boundaries, discontinuities and time-limited overlap repair. Linked the Vulkan-enabled executable on MSVC. English and German fixture runs started, including successful Tiny CPU and Vulkan decoding.
 - Build workaround guards the repeated round-to-even shader include in whisper-rs-sys 0.15's disposable source copy. Use a short CARGO_TARGET_DIR (MSVC path constraints). Backend timings and integrated latency are still pending.
+
+## Model management and export
+
+- Catalog pins all five Q5 speech models plus YuNet, SFace and a bundled MIT-licensed Light-ASD conversion. Installations use HTTPS or local import, cancellation, SHA-256 validation and atomic replacement. Two integrity tests passed, including corruption and cancellation.
+- The standalone exporter validated four batch-one PyTorch vs ONNX CPU comparisons at maximum absolute difference 2.61e-8. Replaced an unexportable rank-4 MaxPool3d with its equal MaxPool2d operation in the export copy only. These are numerical parity tests, not speaker accuracy measurements.
+- The ORT wrapper requests API 24 and disables telemetry. DirectML execution, detection, matching and synchronization still require fixture evaluation.

@@ -1,0 +1,82 @@
+[
+  {
+    "id": "tiny",
+    "title": "Whisper Tiny",
+    "role": "Speech",
+    "license": "MIT",
+    "file": "ggml-tiny-q5_1.bin",
+    "bytes": 32152673,
+    "sha256": "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny-q5_1.bin"
+  },
+  {
+    "id": "base",
+    "title": "Whisper Base",
+    "role": "Speech",
+    "license": "MIT",
+    "file": "ggml-base-q5_1.bin",
+    "bytes": 59707625,
+    "sha256": "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin"
+  },
+  {
+    "id": "small",
+    "title": "Whisper Small",
+    "role": "Speech",
+    "license": "MIT",
+    "file": "ggml-small-q5_1.bin",
+    "bytes": 190085487,
+    "sha256": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin"
+  },
+  {
+    "id": "medium",
+    "title": "Whisper Medium",
+    "role": "Speech",
+    "license": "MIT",
+    "file": "ggml-medium-q5_0.bin",
+    "bytes": 539212467,
+    "sha256": "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-medium-q5_0.bin"
+  },
+  {
+    "id": "large-v3-turbo",
+    "title": "Whisper Large v3 Turbo",
+    "role": "Speech",
+    "license": "MIT",
+    "file": "ggml-large-v3-turbo-q5_0.bin",
+    "bytes": 574041195,
+    "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin"
+  },
+  {
+    "id": "yunet",
+    "title": "YuNet",
+    "role": "Face detection",
+    "license": "MIT",
+    "file": "yunet.onnx",
+    "bytes": 232589,
+    "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+    "url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+  },
+  {
+    "id": "sface",
+    "title": "SFace",
+    "role": "Recognition",
+    "license": "Apache-2.0",
+    "file": "sface.onnx",
+    "bytes": 38696353,
+    "sha256": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+    "url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface/face_recognition_sface_2021dec.onnx"
+  },
+  {
+    "id": "light-asd",
+    "title": "Light-ASD",
+    "role": "Active speaker",
+    "license": "MIT",
+    "file": "light-asd.onnx",
+    "bytes": 4104921,
+    "sha256": "9400d75550d06ab6c2cb7c560eda85f248c5f6efdd36f8e48596d8b0e43e33af",
+    "url": null
+  }
+]
