@@ -43,7 +43,11 @@ pub struct Face {
     pub profile: Option<ProfileId>,
     pub probability: f32,
     pub uncertain: bool,
+    /// Visual ambiguity is independent of uncertainty about speech.
+    pub ambiguous: bool,
+    pub since: Ms,
     pub at: Ms,
+    pub scored_at: Option<Ms>,
 }
 #[derive(Clone, Default, Debug)]
 pub struct Metrics {
@@ -111,12 +115,30 @@ struct Enroll {
     last: Ms,
     created: Ms,
 }
+#[derive(Clone, Debug)]
+pub enum Assignment {
+    Unnamed,
+    Participant(ProfileId),
+    Temporary(String),
+}
+
+impl Monitor {
+    pub fn selectable(&self, track: TrackId, since: Ms) -> bool {
+        self.camera_ok
+            && self.faces.iter().any(|f| {
+                f.track == track
+                    && f.since == since
+                    && !f.ambiguous
+                    && self.elapsed.saturating_sub(f.at) < 450
+            })
+    }
+}
 #[derive(Default)]
 struct Identities {
     profiles: Arc<Vec<Profile>>,
     recognize: bool,
     revision: u64,
-    manual: HashMap<TrackId, Option<ProfileId>>,
+    manual: HashMap<TrackId, Assignment>,
     enrollment: Option<Enroll>,
 }
 
@@ -168,6 +190,10 @@ impl Shared {
     }
     fn profiles(&self, profiles: Vec<Profile>, recognize: bool) {
         let mut ids = self.identities.lock();
+        ids.manual.retain(|_, a| match a {
+            Assignment::Participant(id) => profiles.iter().any(|p| p.id == *id && p.enabled),
+            _ => true,
+        });
         ids.profiles = Arc::new(profiles);
         ids.recognize = recognize;
         ids.revision += 1;
@@ -265,14 +291,33 @@ impl Engine {
     pub fn update_profiles(&self, profiles: Vec<Profile>, enabled: bool) {
         self.shared.profiles(profiles, enabled);
     }
-    pub fn correct_face(&self, track: TrackId, profile: Option<ProfileId>) {
+    pub fn correct_face(
+        &self,
+        track: TrackId,
+        since: Ms,
+        mut assignment: Assignment,
+    ) -> Result<()> {
         let mut ids = self.shared.identities.lock();
-        ids.manual.insert(track, profile);
+        ensure!(
+            self.shared.monitor.read().selectable(track, since),
+            "Select a clearly visible face again"
+        );
+        match &mut assignment {
+            Assignment::Temporary(label) => *label = identity_store::valid_name(label)?,
+            Assignment::Participant(id) => ensure!(
+                ids.profiles.iter().any(|p| p.id == *id && p.enabled),
+                "Choose an enabled participant"
+            ),
+            Assignment::Unnamed => {}
+        }
+        ids.manual.insert(track, assignment);
         ids.revision += 1;
+        Ok(())
     }
     pub fn enroll(
         &self,
         track: TrackId,
+        since: Ms,
         append: Option<ProfileId>,
         name: &str,
         consent: bool,
@@ -283,12 +328,19 @@ impl Engine {
         ensure!(ids.enrollment.is_none(), "An enrollment is already running");
         let mut monitor = self.shared.monitor.write();
         ensure!(
-            monitor
-                .faces
-                .iter()
-                .any(|f| f.track == track && !f.uncertain),
+            monitor.selectable(track, since),
             "Select a clearly visible face"
         );
+        ensure!(
+            !monitor.metrics.encoder.is_empty() && monitor.metrics.encoder != "Off",
+            "SFace is unavailable. Reinstall it in Models."
+        );
+        if let Some(id) = append {
+            ensure!(
+                ids.profiles.iter().any(|p| p.id == id && p.name == name),
+                "The participant changed. Please select them again."
+            );
+        }
         ids.enrollment = Some(Enroll {
             track,
             append,
@@ -477,7 +529,8 @@ fn supervise(
             perf.refresh_cpu_usage();
         }
         let mut measured = Instant::now();
-        let mut frames_last = 0;
+        let mut frames_last = shared.camera_count.load(Ordering::Relaxed);
+        shared.detect_count.store(0, Ordering::Relaxed);
         while !shared.stopped() {
             let mut s = shared.monitor.write();
             s.elapsed = clock.now();

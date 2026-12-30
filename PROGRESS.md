@@ -72,3 +72,9 @@
 - Connected the Studio, Participants, History, Models and Settings views, including opt-in audio retention and timestamped WAV playback. The UI offers camera preview, explicit face enrollment, per-track correction, batch text/speaker editing, search, export, settings, and live performance statistics. Windows automatic camera selection prefers the integrated sensor.
 - Native Windows QA replay at 1260×806 and 800×590 exercised rendering, local model loading, real inference, shutdown, reopen and two-line edit persistence. Verified compact dark/light layouts and fixed an icon font collision. The QA feature uses separate storage and a file replay. It is excluded from distribution.
 - 42 tests passed in the Vulkan/QA release workspace, plus formatting and Clippy with warnings denied. The compact replay averaged 51.7 redraws/s while competing with another replay and builds. Isolated benchmarks, interaction tests, real output-device playback, deployment and documentation remain to check.
+
+## Attribution safeguards
+
+- Added an in-memory label for a single face track without enrollment. Optional profile collection remains distinct and requires consent. The dialog shows the selected crop from the live texture. New selections check track continuity and visual ambiguity independently of speech confidence.
+- Interrupted or ambiguous tracks drop manual assignments. Disconnects cancel enrollment. Speaker indicators expire from the classification time. Sparse exposure checks withhold off-camera evidence for very dark or overexposed views.
+- 46 release tests passed, including new stale selection, missing microphone, dark frames, and conflicting label checks. The compact rendering replay completed again. Exposure gating is a heuristic and needs evaluation in each room.

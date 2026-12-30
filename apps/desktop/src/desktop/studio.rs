@@ -416,7 +416,7 @@ impl Desktop {
                     Stroke::new(if button.hovered() { 3. } else { 2. }, fg),
                     StrokeKind::Inside,
                 );
-                let label = if self.recording() && self.monitor.metrics.speaker != "Off" {
+                let label = if self.recording() && f.scored_at.is_some() {
                     format!("{}  {:.0}%", f.name, 100. * f.probability)
                 } else {
                     f.name.clone()

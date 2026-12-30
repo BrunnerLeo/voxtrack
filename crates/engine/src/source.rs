@@ -126,7 +126,15 @@ pub(super) fn camera(
                 warned = true;
             }
             {
+                let _ = queue.pop();
+                let mut ids = shared.identities.lock();
+                ids.manual.clear();
+                ids.revision += 1;
+                if ids.enrollment.take().is_some() {
+                    shared.warn("Enrollment cancelled because the camera disconnected.");
+                }
                 let mut s = shared.monitor.write();
+                s.enrollment = None;
                 s.camera_ok = false;
                 s.faces.clear();
                 if s.session.is_none() {
@@ -208,6 +216,11 @@ pub(super) fn audio(
                     shared.warn(format!("Microphone unavailable. Retrying. {error}"));
                 }
                 s.mic_ok = false;
+                for face in &mut s.faces {
+                    face.probability = 0.;
+                    face.scored_at = None;
+                    face.uncertain = face.ambiguous;
+                }
                 s.level = 0.;
                 s.voice = false;
                 s.message = "Reconnecting microphone".into();

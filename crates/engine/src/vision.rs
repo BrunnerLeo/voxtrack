@@ -1,4 +1,4 @@
-use crate::{Face, Settings, Shared};
+use crate::{Assignment, Face, Settings, Shared};
 use active_speaker::{Classifier, Crops, FRAMES, PERIOD, SAMPLES, smooth};
 use anyhow::Result;
 use common::{Ms, TrackId};
@@ -11,7 +11,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use synchronization::{Observation, SPEAKING, Signal, UNCERTAIN};
+use synchronization::{Identity, Observation, SPEAKING, Signal, UNCERTAIN};
 use video_capture::Frame;
 
 pub(super) struct Models {
@@ -89,6 +89,40 @@ struct Subject {
 pub(super) struct Job {
     at: Ms,
     subjects: Vec<Subject>,
+    usable: bool,
+}
+
+/// Sparse exposure gate. An empty, dark or blown-out view cannot supply evidence
+/// that someone is off camera. Do not retain the pixels or a frame histogram.
+fn usable_view(frame: &Frame) -> bool {
+    let mut mid = 0;
+    for y in 0..12 {
+        for x in 0..16 {
+            let [r, g, b] = frame.pixel(
+                (2 * x + 1) * frame.width / 32,
+                (2 * y + 1) * frame.height / 24,
+            );
+            let luma = (77 * u32::from(r) + 150 * u32::from(g) + 29 * u32::from(b)) / 256;
+            if (32..=242).contains(&luma) {
+                mid += 1;
+            }
+        }
+    }
+    mid >= 20
+}
+fn carry_evidence(f: &mut Face, prior: &Face, active: bool, expiry: Ms) {
+    if active
+        && f.track == prior.track
+        && f.since == prior.since
+        && !f.ambiguous
+        && prior
+            .scored_at
+            .is_some_and(|t| f.at.saturating_sub(t) <= expiry)
+    {
+        f.probability = prior.probability;
+        f.scored_at = prior.scored_at;
+        f.uncertain = prior.uncertain;
+    }
 }
 
 fn enrollment(
@@ -138,7 +172,9 @@ fn enrollment(
         };
         ids.profiles = Arc::new(store.list()?);
         ids.revision += 1;
-        ids.manual.insert(job.track, Some(id));
+        if ids.profiles.iter().any(|p| p.id == id && p.enabled) {
+            ids.manual.insert(job.track, Assignment::Participant(id));
+        }
         Ok(id)
     })();
     let mut s = shared.monitor.write();
@@ -213,7 +249,14 @@ pub(super) fn track(
             }
         }
         let (profiles, recognize, manual, revision) = {
-            let ids = shared.identities.lock();
+            let mut ids = shared.identities.lock();
+            if detect {
+                ids.manual.retain(|id, _| {
+                    visible
+                        .iter()
+                        .any(|t| t.id == *id && !t.reacquired && !t.ambiguous)
+                });
+            }
             (
                 ids.profiles.clone(),
                 ids.recognize,
@@ -272,21 +315,31 @@ pub(super) fn track(
                     .and_then(|probe| identify(&probe, &profiles, cfg.threshold));
                 m.consensus.observe(at, hit);
             }
-            let id = if t.ambiguous {
-                None
-            } else if let Some(id) = manual.get(&t.id) {
-                *id
-            } else if recognize {
-                m.consensus.current(at).map(|h| h.id)
-            } else {
-                None
-            };
-            let identity = id.and_then(|id| {
+            let participant = |id, manual| {
                 profiles
                     .iter()
                     .find(|p| p.id == id && p.enabled)
-                    .map(|p| (id, p.name.clone()))
-            });
+                    .map(|p| Identity {
+                        profile: Some(id),
+                        name: p.name.clone(),
+                        manual,
+                    })
+            };
+            let identity = match manual.get(&t.id) {
+                _ if t.ambiguous => None,
+                Some(Assignment::Participant(id)) => participant(*id, true),
+                Some(Assignment::Temporary(name)) => Some(Identity {
+                    profile: None,
+                    name: name.clone(),
+                    manual: true,
+                }),
+                Some(Assignment::Unnamed) => None,
+                None if recognize => m
+                    .consensus
+                    .current(at)
+                    .and_then(|h| participant(h.id, false)),
+                None => None,
+            };
             let signal = Signal {
                 track: t.id,
                 identity,
@@ -296,10 +349,13 @@ pub(super) fn track(
             faces.push(Face {
                 track: t.id,
                 name: signal.label(),
-                profile: signal.identity.as_ref().map(|x| x.0),
+                profile: signal.identity.as_ref().and_then(|x| x.profile),
                 rect: t.face.rect,
                 probability: 0.,
                 uncertain: t.ambiguous,
+                ambiguous: t.ambiguous,
+                since: t.since,
+                scored_at: None,
                 at,
             });
             if do_av {
@@ -312,19 +368,33 @@ pub(super) fn track(
         }
         if do_av {
             last_av = at;
-            if jobs.force_push(Job { at, subjects }).is_some() {
+            let usable = usable_view(&frame)
+                && (detect
+                    || at.saturating_sub(next_detection.saturating_sub(1000 / u64::from(hz)))
+                        <= 180);
+            if jobs
+                .force_push(Job {
+                    at,
+                    subjects,
+                    usable,
+                })
+                .is_some()
+            {
                 shared.skip_count.fetch_add(1, Ordering::Relaxed);
             }
         }
         let mut s = shared.monitor.write();
+        if !s.camera_ok {
+            continue;
+        }
         for f in &mut faces {
-            if let Some(prior) = s
-                .faces
-                .iter()
-                .find(|p| p.track == f.track && at.saturating_sub(p.at) <= 400)
-            {
-                f.probability = prior.probability;
-                f.uncertain |= (UNCERTAIN..SPEAKING).contains(&f.probability);
+            if let Some(prior) = s.faces.iter().find(|p| p.track == f.track) {
+                carry_evidence(
+                    f,
+                    prior,
+                    s.mic_ok,
+                    (1500 / u64::from(cfg.speaker_hz)).clamp(450, 1250),
+                );
             }
         }
         if let Some(enc) = encoder.as_ref() {
@@ -365,7 +435,7 @@ pub(super) fn classify(
         if heard {
             classifier.set_audio(&audio)?;
         }
-        let mut complete = true;
+        let mut complete = job.usable;
         for subject in &job.subjects {
             if subject.signal.ambiguous {
                 complete = false;
@@ -427,14 +497,101 @@ pub(super) fn classify(
             s.metrics.asd_windows += evaluated.len() as u64;
         }
         s.metrics.speaker = classifier.label().into();
+        if !s.mic_ok || !s.camera_ok {
+            continue;
+        }
         for face in &mut s.faces {
+            if face.since > job.at || face.at.saturating_sub(job.at) > 450 || face.ambiguous {
+                continue;
+            }
             let prob = evaluated
                 .iter()
-                .find(|(sub, _)| sub.signal.track == face.track)
+                .find(|(sub, _)| sub.signal.track == face.track && sub.since == face.since)
                 .map_or(0., |(_, scores)| scores[18..23].iter().sum::<f32>() / 5.);
             face.probability = prob;
+            face.scored_at = Some(job.at);
             face.uncertain = (UNCERTAIN..SPEAKING).contains(&prob) || !complete;
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Engine;
+    fn face(since: Ms, at: Ms) -> Face {
+        Face {
+            track: 1,
+            since,
+            at,
+            name: "Person 1".into(),
+            rect: Default::default(),
+            profile: None,
+            probability: 0.,
+            uncertain: false,
+            ambiguous: false,
+            scored_at: None,
+        }
+    }
+
+    #[test]
+    fn occlusion_and_changing_camera_invalidate_pending_selection() {
+        let engine = Engine {
+            shared: Arc::new(Shared::new(&Settings::default())),
+            worker: None,
+        };
+        {
+            let mut s = engine.shared.monitor.write();
+            s.camera_ok = true;
+            s.elapsed = 1000;
+            s.metrics.encoder = "CPU".into();
+            let mut f = face(120, 970);
+            // Uncertainty about speech is not ambiguity about which face was selected.
+            f.uncertain = true;
+            s.faces = vec![f];
+        }
+        assert!(engine.enroll(1, 120, None, "Example", false).is_err());
+        assert!(
+            engine
+                .correct_face(1, 120, Assignment::Temporary("Example".into()))
+                .is_ok()
+        );
+        assert!(engine.shared.identities.lock().profiles.is_empty());
+        assert!(engine.enroll(1, 120, None, "Example", true).is_ok());
+        engine.cancel_enrollment();
+        engine.shared.monitor.write().faces[0].since = 980;
+        assert!(engine.enroll(1, 120, None, "Example", true).is_err());
+        assert!(engine.correct_face(1, 120, Assignment::Unnamed).is_err());
+        engine.shared.monitor.write().faces[0].ambiguous = true;
+        assert!(engine.correct_face(1, 980, Assignment::Unnamed).is_err());
+        engine.shared.monitor.write().faces[0].ambiguous = false;
+        engine.shared.monitor.write().camera_ok = false;
+        assert!(engine.enroll(1, 980, None, "Example", true).is_err());
+    }
+    #[test]
+    fn exposure_gate_rejects_dark_or_blown_out_view() {
+        for (shade, usable) in [(0, false), (17, false), (105, true), (255, false)] {
+            let f = Frame::from_rgb(0, 64, 48, vec![shade; 64 * 48 * 3]).unwrap();
+            assert_eq!(usable_view(&f), usable);
+        }
+    }
+    #[test]
+    fn probability_expires_from_model_time_even_as_preview_advances() {
+        let mut old = face(200, 1000);
+        old.scored_at = Some(900);
+        old.probability = 0.93;
+        let mut mid = face(200, 1300);
+        carry_evidence(&mut mid, &old, true, 450);
+        assert!(mid.probability > SPEAKING);
+        for (mut new, mic) in [
+            (face(200, 1400), true),
+            (face(1210, 1330), true),
+            (face(200, 1330), false),
+        ] {
+            carry_evidence(&mut new, &mid, mic, 450);
+            assert!(new.scored_at.is_none());
+            assert_eq!(new.probability, 0.);
+        }
+    }
 }

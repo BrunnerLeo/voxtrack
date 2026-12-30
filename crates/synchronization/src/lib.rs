@@ -9,10 +9,17 @@ const MARGIN: f32 = 0.16;
 const TICK: Ms = 40;
 const HISTORY: Ms = 180_000;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity {
+    pub profile: Option<ProfileId>,
+    pub name: String,
+    /// Set only when the user explicitly named this track.
+    pub manual: bool,
+}
 #[derive(Clone, Debug)]
 pub struct Signal {
     pub track: TrackId,
-    pub identity: Option<(ProfileId, String)>,
+    pub identity: Option<Identity>,
     pub probability: f32,
     pub ambiguous: bool,
 }
@@ -20,7 +27,7 @@ impl Signal {
     pub fn label(&self) -> String {
         self.identity
             .as_ref()
-            .map(|(_, n)| n.clone())
+            .map(|identity| identity.name.clone())
             .unwrap_or_else(|| format!("Person {}", self.track))
     }
 }
@@ -52,7 +59,7 @@ struct Votes {
     positive: usize,
     seen: usize,
     identified: usize,
-    identity: Option<(ProfileId, String)>,
+    identity: Option<Identity>,
     conflict: bool,
 }
 impl Timeline {
@@ -124,12 +131,15 @@ impl Timeline {
                 if face.probability >= SPEAKING {
                     v.positive += 1;
                 }
-                if let Some((id, name)) = &face.identity {
-                    if v.identity.as_ref().is_some_and(|(prior, _)| prior != id) {
+                if let Some(id) = &face.identity {
+                    if v.identity
+                        .as_ref()
+                        .is_some_and(|prior| prior.profile != id.profile || prior.name != id.name)
+                    {
                         v.conflict = true;
                     }
                     v.identified += 1;
-                    v.identity = Some((*id, name.clone()));
+                    v.identity = Some(id.clone());
                 }
             }
         }
@@ -155,10 +165,11 @@ impl Timeline {
         }
         let mut speaker = Speaker::temporary(*track);
         if v.identified * 4 >= v.seen * 3
-            && let Some((id, name)) = &v.identity
+            && let Some(id) = &v.identity
         {
-            speaker.name = name.clone();
-            speaker.profile = Some(*id);
+            speaker.name = id.name.clone();
+            speaker.profile = id.profile;
+            speaker.corrected = id.manual;
         }
         speaker.confidence = best;
         speaker
@@ -175,6 +186,7 @@ impl Timeline {
                 && prev.speaker.track == speaker.track
                 && prev.speaker.profile == speaker.profile
                 && prev.speaker.name == speaker.name
+                && prev.speaker.corrected == speaker.corrected
                 && word.start.saturating_sub(prev.end) < 850
                 && word.end.saturating_sub(prev.start) < 10_000
             {

@@ -1,6 +1,6 @@
 //! Deterministic evidence-level tests. Model-level checks live in the AV fixture harness.
 use common::Word;
-use synchronization::{Observation, Signal, Timeline};
+use synchronization::{Identity, Observation, Signal, Timeline};
 fn scene(t: &mut Timeline, start: u64, seconds: u64, scores: &[f32]) {
     for at in (start..start + seconds * 1000).step_by(40) {
         t.insert(Observation {
@@ -16,7 +16,11 @@ fn scene(t: &mut Timeline, start: u64, seconds: u64, scores: &[f32]) {
                     probability: *p,
                     ambiguous: false,
                     identity: if i == 0 {
-                        Some((7, "Anna".into()))
+                        Some(Identity {
+                            profile: Some(7),
+                            name: "Anna".into(),
+                            manual: false,
+                        })
                     } else {
                         None
                     },
@@ -116,4 +120,37 @@ fn two_hour_synthetic_timeline_is_bounded() {
     assert!(t.len() <= 4501);
     assert_eq!(t.attribute(7_198_000, 7_199_000).name, "Anna");
     assert_eq!(t.attribute(100, 300).name, "Unknown");
+}
+
+#[test]
+fn manually_labeled_tracks_do_not_create_profile_ids_and_conflicting_labels_are_rejected() {
+    let mut timeline = Timeline::default();
+    for at in (0..2000).step_by(40) {
+        let name = if at < 1000 {
+            "Panelist A"
+        } else {
+            "Panelist B"
+        };
+        timeline.insert(Observation {
+            at,
+            voice: true,
+            complete: true,
+            context: 7,
+            faces: vec![Signal {
+                track: 4,
+                identity: Some(Identity {
+                    profile: None,
+                    manual: true,
+                    name: name.into(),
+                }),
+                probability: 0.92,
+                ambiguous: false,
+            }],
+        });
+    }
+    let speaker = timeline.attribute(130, 790);
+    assert_eq!(speaker.name, "Panelist A");
+    assert_eq!(speaker.profile, None);
+    assert!(speaker.corrected);
+    assert_eq!(timeline.attribute(650, 1500).name, "Unknown");
 }

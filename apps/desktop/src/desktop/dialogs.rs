@@ -18,6 +18,7 @@ pub(super) enum Dialog {
     Jump(String),
     Face {
         track: TrackId,
+        since: Ms,
         name: String,
         target: Option<ProfileId>,
         consent: bool,
@@ -570,21 +571,52 @@ impl Desktop {
             }
             Face {
                 track,
+                since,
                 name,
                 target,
                 consent,
             } => {
-                let face = self.monitor.faces.iter().find(|f| f.track == *track);
-                let visible = face.is_some_and(|f| !f.uncertain) && self.run.is_some();
-                title(ui, p, ic::USER_FOCUS, "Selected face");
-                if let Some(face) = face {
-                    details(ui, p, &format!("Track {track}"), &face.name);
+                let visible = self.monitor.selectable(*track, *since) && self.run.is_some();
+                if let Some(face) = self
+                    .monitor
+                    .faces
+                    .iter()
+                    .find(|f| f.track == *track && f.since == *since)
+                    && let Some(camera) = &self.camera
+                {
+                    let r = section(ui, 64.);
+                    let size = camera.resolution_vec2();
+                    let b = face.rect;
+                    let side = (b.w.max(b.h) * 1.3).min(size.x.min(size.y));
+                    let x = (b.x + (b.w - side) / 2.).clamp(0., size.x - side);
+                    let y = (b.y + (b.h - side) / 2.).clamp(0., size.y - side);
+                    let region = rect(x / size.x, y / size.y, side / size.x, side / size.y);
+                    egui::Image::from_texture((camera.id(), vec2(60., 60.)))
+                        .uv(region)
+                        .corner_radius(10)
+                        .paint_at(ui, at(r, 0., 2., 60., 60.));
+                    single(
+                        ui,
+                        at(r, 75., 5., r.width() - 75., 29.),
+                        &face.name,
+                        strong(19.),
+                        p.fg,
+                    );
+                    text(
+                        ui,
+                        r.left_top() + vec2(75., 46.),
+                        format!("Selected face  ·  Track {track}"),
+                        regular(13.),
+                        p.dim,
+                    );
+                } else {
+                    title(ui, p, ic::USER_FOCUS, "Selected face");
                 }
                 if !visible {
                     body(
                         ui,
                         p,
-                        "This face is out of view or unclear. Select it again once it is clearly visible.",
+                        "Face lost or unclear. Close this panel and select it again.",
                     );
                 }
                 let mut opts = vec![(None, "New participant".to_owned())];
@@ -596,58 +628,47 @@ impl Desktop {
                 if opts.len() > 1 {
                     let r = section(ui, 38.);
                     if select(ui, p, r, "enroll-target", "", target, &opts) {
+                        name.clear();
                         *consent = false;
                     }
                 }
                 if let Some(id) = target {
                     *name = self.profile(*id)?.name.clone();
-                    let r = section(ui, 36.);
-                    if button(
-                        ui,
-                        p,
-                        r,
-                        "assign",
-                        ic::USER_SWITCH,
-                        "Use this name for this track only",
-                        if visible {
-                            Kind::Subtle
-                        } else {
-                            Kind::Disabled
-                        },
-                    )
-                    .clicked()
-                    {
-                        self.run
-                            .as_ref()
-                            .context("Camera closed")?
-                            .correct_face(*track, Some(*id));
-                        *close = true;
-                    }
                 } else {
                     let r = section(ui, 38.);
                     if edit(ui, p, r, "new-name", name, "Participant name").changed() {
                         *consent = false;
                     }
                 }
-                let r = section(ui, 33.);
+                let r = section(ui, 36.);
+                let can_name = visible
+                    && identity_store::valid_name(name).is_ok()
+                    && target.is_none_or(|id| self.profile(id).is_ok_and(|pr| pr.enabled));
+                if button(ui,p,at(r,0.,0.,242.,36.),"assign",ic::USER_SWITCH,"Use name for this track",if can_name{Kind::Subtle}else{Kind::Disabled})
+                    .on_hover_text("Use this name on future lines in the current track. No face embeddings are saved.").clicked(){
+                    let assignment=target.map_or_else(||engine::Assignment::Temporary(name.clone()),engine::Assignment::Participant);
+                    self.run.as_ref().context("Camera closed")?.correct_face(*track,*since,assignment)?;
+                    *close=true;
+                }
                 if button(
                     ui,
                     p,
-                    r,
+                    at(r, 253., 0., 191., 36.),
                     "forget",
                     ic::USER_MINUS,
-                    "Keep unnamed for this track",
+                    "Keep unnamed",
                     if visible { Kind::Plain } else { Kind::Disabled },
                 )
                 .clicked()
                 {
-                    self.run
-                        .as_ref()
-                        .context("Camera closed")?
-                        .correct_face(*track, None);
+                    self.run.as_ref().context("Camera closed")?.correct_face(
+                        *track,
+                        *since,
+                        engine::Assignment::Unnamed,
+                    )?;
                     *close = true;
                 }
-                let installed = self.installed("sface");
+                let installed = self.installed("sface") && self.monitor.metrics.encoder != "Off";
                 if installed {
                     caption(
                         ui,
@@ -661,7 +682,7 @@ impl Desktop {
                     body(
                         ui,
                         p,
-                        "Four face embeddings will be stored locally. No photos are saved. Manage recognition and deletion in Participants.",
+                        "Store four face embeddings locally. No photos are saved. Turn on recognition in Participants to use saved names.",
                     );
                     ui.checkbox(consent, "The participant agrees to local face enrollment.");
                 } else {
@@ -673,7 +694,7 @@ impl Desktop {
                     self.run
                         .as_ref()
                         .context("Camera closed")?
-                        .enroll(*track, *target, name, *consent)?;
+                        .enroll(*track, *since, *target, name, *consent)?;
                     *close = true;
                 }
             }
@@ -688,8 +709,18 @@ impl Desktop {
                 .find(|f| f.track == track)
                 .and_then(|f| f.profile)
         });
+        let Some(since) = self
+            .monitor
+            .faces
+            .iter()
+            .find(|f| f.track == track)
+            .map(|f| f.since)
+        else {
+            return;
+        };
         self.dialog = Some(Dialog::Face {
             track,
+            since,
             name: String::new(),
             target: initial,
             consent: false,
