@@ -28,3 +28,9 @@
 - Windows MediaCapture selects color sources, negotiates format and reads the latest BGRA frame into recycled RGB buffers. Added a Linux V4L2 path, untested on hardware.
 - Two unit tests passed. Seven-second, consented, discard-only check on the integrated camera and AMD array returned 192 frames at 1280×720, 30.10 FPS (55 ms max measured age), 48 kHz four-channel input, 410 output audio frames at 16 kHz, no timestamp gaps and one drop/xrun notification. No recording or face inference on live devices.
 - Sustained preview, concurrent inference, unplug/replug and other cameras remain unmeasured.
+
+## Face tracking
+
+- Detector letterboxes RGB input at 640 px, decodes all three YuNet strides, performs NMS and projects tracks across skipped inference frames. Reacquisition and crossings flag uncertain tracks.
+- Three unit tests passed. A public-domain NASA image produced one detection with a 0.9435 score on CPU and DirectML. Single-image timings were measured under background load, so clean benchmark runs are still required.
+- Remaining work includes the active speaker timeline, profile storage, session pipeline, desktop and packaging.
