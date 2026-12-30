@@ -1,0 +1,57 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+common = { path = "crates/common" }
+audio-capture = { path = "crates/audio-capture" }
+video-capture = { path = "crates/video-capture" }
+transcription = { path = "crates/transcription" }
+inference = { path = "crates/inference" }
+face-tracking = { path = "crates/face-tracking" }
+face-recognition = { path = "crates/face-recognition" }
+active-speaker = { path = "crates/active-speaker" }
+synchronization = { path = "crates/synchronization" }
+identity-store = { path = "crates/identity-store" }
+session-store = { path = "crates/session-store" }
+engine = { path = "crates/engine" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+crossbeam-channel = "0.5"
+crossbeam-queue = "0.3"
+parking_lot = "0.12"
+rayon = "1"
+cpal = "0.18.2"
+rubato = "5.2"
+earshot = "2.1"
+hound = "3.5"
+whisper-rs = { version = "0.16", features = ["tracing_backend"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24", "directml"] }
+rustfft = "6.4"
+image = { version = "0.25", default-features = false, features = ["jpeg","png"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+time = { version = "0.3", features = ["formatting","local-offset"] }
+sha2 = "0.10"
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+tempfile = "3"
+csv = "1"
+directories = "6"
+rfd = "0.18"
+eframe = { version = "0.38.1", default-features = false, features = ["glow","default_fonts","x11","wayland","clipboard"] }
+tokio = { version = "1", features = ["rt-multi-thread","sync","time"] }
+zeroize = { version = "1.8", features = ["derive"] }
+
+[profile.dev]
+debug = 1
+
+[profile.release]
+debug = false
+strip = "debuginfo"
