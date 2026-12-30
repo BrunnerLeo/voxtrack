@@ -67,9 +67,7 @@ impl AudioTape {
             out[offset..offset + n].copy_from_slice(&frame.samples[from..from + n]);
             written += n;
             let slot = (offset / 640).min(FRAMES - 1);
-            if frame.rms >= 0.0007 {
-                voice[slot] = voice[slot].max(frame.voice);
-            }
+            voice[slot] = voice[slot].max(frame.speech_probability());
         }
         (written >= SAMPLES - 256).then_some(voice)
     }
@@ -250,6 +248,23 @@ mod tests {
             rms: 0.,
         });
         assert!(tape.read(37, &mut out).is_none());
+    }
+    #[test]
+    fn quiet_speech_and_digital_silence_match_the_audio_gate() {
+        for (rms, expected) in [(0.0003, 0.9), (0., 0.)] {
+            let mut tape = AudioTape::default();
+            for i in 0..65 {
+                tape.push(Audio {
+                    at: i * 16,
+                    samples: [rms; 256],
+                    voice: 0.9,
+                    rms,
+                });
+            }
+            let mut out = vec![0.; SAMPLES];
+            let voice = tape.read(0, &mut out).unwrap();
+            assert!(voice.iter().all(|v| *v == expected));
+        }
     }
     #[test]
     fn crops_sample_30hz_to_25hz_and_expire() {

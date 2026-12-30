@@ -36,6 +36,15 @@ impl Frame {
     pub fn end(&self) -> Ms {
         self.at + FRAME_MS
     }
+    /// Earshot makes the speech decision. Only gate near-digital silence
+    /// below -80 dBFS, consistently across the meter, ASR and AV inference.
+    pub fn speech_probability(&self) -> f32 {
+        if self.rms >= 0.0001 && self.voice.is_finite() {
+            self.voice.clamp(0., 1.)
+        } else {
+            0.
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

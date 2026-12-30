@@ -152,3 +152,9 @@
 
 - Added separate word edit counts to the clip, streaming and FLEURS evaluators. Optional diagnostics use row numbers, language, timings and word counts. Both benchmark test targets passed edit accounting, empty input, Unicode and symmetry checks. Release Clippy passed.
 - A longer lookback trial did not improve the systematic development sample. The diagnostics revealed that 39 missing words came from one very quiet English recording. Only 688 ms of that file cleared the original energy gate despite a speech decision over 10.4 s. The next comparison isolates the energy gate.
+
+## Quiet voices
+
+- Lowered the near-silence energy floor to −80 dBFS and centralized the decision on the audio frame. The neural VAD still has to detect speech. The original waveform and saved audio level do not change.
+- With all other ASR choices unchanged, the Small balanced development sample improved to 65/634 German edits (10.3%) and 90/753 English edits (12.0%). The quietest failing English clip went from 39 deletions to one. The new intervals are positive and ordered. Small samples and repeated development measurements are unsuitable for extrapolation.
+- All three real AV tests passed in 114.57 s. Silent mouth and noise had no highlights or lines, all four dark-view lines stayed unknown, four of five empty-view lines were off-camera, and both alternating scenes had zero wrong-side highlights during the scored intervals. The mixed scene had 137 simultaneous polls. Five of eight segments in the enrolled scene received the expected label. Hardware disconnect and long-duration verification remain separate.

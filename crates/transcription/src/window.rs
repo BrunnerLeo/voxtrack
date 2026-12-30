@@ -67,7 +67,7 @@ impl Windowing {
         {
             self.flush(&mut emit);
         }
-        let is_voice = frame.voice >= 0.5 && frame.rms >= 0.0007;
+        let is_voice = frame.speech_probability() >= 0.5;
         self.frames.push_back(frame);
         self.since_partial += 1;
         if is_voice {
@@ -395,6 +395,21 @@ mod tests {
         w.push(frame(720, false), false, |x| out.push(x));
         assert!(out.last().unwrap().finalised);
         assert_eq!(out.last().unwrap().end(), 530 * 16);
+    }
+    #[test]
+    fn speech_decision_survives_quiet_input_but_digital_silence_does_not() {
+        for (rms, voice, count) in [(0.0003, true, 1), (0., true, 0), (0.02, false, 0)] {
+            let mut vad = Windowing::new(Quality::Balanced);
+            let mut windows = vec![];
+            for i in 0..96 {
+                let mut f = frame(i, voice);
+                f.rms = rms;
+                f.samples.fill(rms);
+                vad.push(f, false, |w| windows.push(w));
+            }
+            vad.flush(|w| windows.push(w));
+            assert_eq!(windows.len(), count);
+        }
     }
     #[test]
     fn long_speech_overlaps_and_silence_never_decodes() {

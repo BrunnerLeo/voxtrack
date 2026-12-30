@@ -251,7 +251,7 @@ pub(super) fn audio(
         {
             let mut s = shared.monitor.write();
             s.level = (s.level * 0.80).max(frame.rms);
-            s.voice = frame.voice >= 0.5;
+            s.voice = frame.speech_probability() >= 0.5;
             s.metrics.audio_ms = clock.now().saturating_sub(frame.end());
             s.metrics.max_audio_ms = s.metrics.max_audio_ms.max(s.metrics.audio_ms);
             s.metrics.audio_frames += 1;
