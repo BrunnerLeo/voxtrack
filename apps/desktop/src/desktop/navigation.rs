@@ -318,7 +318,14 @@ impl Desktop {
                 }
             }
             x += 212.;
-        } else {
+        }
+        if self.notice(
+            ui,
+            rect(x, footer.top(), gear.left() - x - 8., footer.height()),
+        ) {
+            return;
+        }
+        if !self.save_failed {
             let status = if self.closing {
                 "Closing safely"
             } else if self.stopping {

@@ -29,8 +29,9 @@ pub struct Theme {
     pub orange: Color32,
     pub red: Color32,
     pub blue: Color32,
-    pub purple: Color32,
+    voices: [Color32; LANES],
 }
+pub const LANES: usize = 4;
 impl Theme {
     pub fn new(light: bool) -> Self {
         let c = |dark, day| color(if light { day } else { dark });
@@ -49,8 +50,17 @@ impl Theme {
             orange: c(0xffb875, 0xae5a08),
             red: c(0xff7c84, 0xc43243),
             blue: c(0x81b8ff, 0x2165c6),
-            purple: c(0xb5a0ff, 0x7450b4),
+            voices: [
+                c(0x8fa8ff, 0x2f4fd0),
+                c(0x4fcfb5, 0x0a7f6e),
+                c(0xe3b94f, 0x946a00),
+                c(0xe08bd3, 0x9a3a8a),
+            ],
         }
+    }
+    /// Track color for a lane. Unattributed speech stays neutral.
+    pub fn voice(self, lane: Option<usize>) -> Color32 {
+        lane.map_or(self.muted, |i| self.voices[i % LANES])
     }
     pub fn apply(self, ctx: &Context) {
         ctx.set_theme(if self.light {

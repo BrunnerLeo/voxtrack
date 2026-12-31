@@ -2,7 +2,15 @@ use std::{env, path::PathBuf};
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    // Mint app tile with the five strokes of the VoxTrack logomark.
+    // Ink app tile with the five strokes of the VoxTrack logomark. The outer
+    // strokes carry the four speaker track colors used in the transcript.
+    const STROKES: [[u8; 4]; 5] = [
+        [143, 168, 255, 255],
+        [79, 207, 181, 255],
+        [238, 241, 236, 255],
+        [227, 185, 79, 255],
+        [224, 139, 211, 255],
+    ];
     let mut image = image::RgbaImage::new(512, 512);
     for (x, y, p) in image.enumerate_pixels_mut() {
         let u = (x as f32 + 0.5) / 512.;
@@ -11,16 +19,11 @@ fn main() {
         if d(((u - 0.5).abs() - 0.26, (v - 0.5).abs() - 0.26)) > 0.235 {
             continue;
         }
-        let mut color = [
-            (111. - v * 38.) as u8,
-            (243. - v * 28.) as u8,
-            (200. + v * 10.) as u8,
-            255,
-        ];
+        let mut color = [35, 42, 39, 255];
         for (i, len) in [0.07, 0.18, 0.285, 0.15, 0.075].iter().enumerate() {
             let cx = 0.204 + i as f32 * 0.148;
             if (u - cx).hypot(((v - 0.5).abs() - len).max(0.)) < 0.043 {
-                color = [9, 44, 43, 255];
+                color = STROKES[i];
             }
         }
         *p = image::Rgba(color);

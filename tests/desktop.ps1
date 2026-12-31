@@ -49,6 +49,12 @@ try {
         if ($Selectors -and (-not $result.selectors_verified -or ($i -and -not $result.restart_verified))) {
             throw 'Selector test did not verify both launches.'
         }
+        if (-not $StaticOnly -and -not $result.batch_unknown_verified) {
+            throw 'The Unknown correction was not verified.'
+        }
+        if ($Profiles -and (-not $result.one_speaker_verified -or -not $result.suggestion_verified)) {
+            throw 'The single-speaker checks did not finish.'
+        }
         $result | ConvertTo-Json
     }
     Write-Host "Local QA output in $root"

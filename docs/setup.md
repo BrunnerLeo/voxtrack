@@ -59,6 +59,20 @@ Settings are saved locally. If a preference cannot be written, use **Retry savin
 6. For a persistent participant, click a clearly visible face, choose a new or existing profile and confirm consent before **Collect four samples**. Stay in view and turn slightly when prompted. Enable **Recognize saved participants** in **Participants** to match enrolled profiles on later appearances. The manager supports rename, additional samples, disabling and deletion.
 7. Open **Performance** to inspect actual backends, latency, throughput and drops. Green indicates speaking, blue indicates a recognized person, gray indicates inactive or unnamed, and orange indicates uncertainty. A simultaneous highlight does not split a shared microphone into individual voice recordings.
 8. Stop and wait for finalization. Open **History**, search by text, speaker or timestamp, and click a timestamp to navigate. Retained audio can play from that point after recording stops. Click rows to toggle selection or Shift-click for a range. Use **Set speaker** for a batch correction. Double-click to edit a single line.
+
+### Label a single speaker
+
+If one person will speak for the entire recording, choose **One speaker** under the microphone. Type a name or choose one from Participants and click **Use for next recording**. Studio shows **Solo** and the name. Click the **×** beside the name to go back to automatic attribution before starting.
+
+This label applies to every word, including interruptions. It works with **Audio only** and clears after one recording. Camera and recognition choices stay as set. To run without camera processing, select **Camera → Audio only**.
+
+### Fix Unknown lines
+
+1. Open a transcript in Studio or History and close the search field. Click the **Unknown** count beside the search button. In a narrow panel the button shows a speaker icon and a number.
+2. Check the number of selected lines. This action includes only existing **Unknown** lines. It leaves named, numbered and **Off-camera** lines alone. If the rest of the transcript has just one consistent name, the dialog offers it for your review. If several people spoke, cancel and select only the lines that belong together.
+3. Choose a participant, a name already used in the transcript or type a label. Click **Apply to selection**. The words and timestamps stay intact. Export again if you want a file with the changes.
+
+For a single correction, click the speaker label. To select a range, click the first line’s text and Shift-click the last, then use **Set speaker**. A colored bar connects nearby lines from the same track. Colors repeat, so use the name or number to tell tracks apart. The percentage in **In view** measures speaking activity.
 9. **Export** offers six formats. JSON keeps available word-level timing. Editing line text preserves the line interval and clears its old word timings. Speaker corrections preserve word timings. Review the [privacy implications](privacy.md) before sharing.
 
 ### Speed and accuracy

@@ -16,6 +16,7 @@ pub(super) struct Review {
     reopen: bool,
     profiles: bool,
     frames: Vec<f32>,
+    before_batch: Vec<Segment>,
     captured: bool,
     hold_storage: Option<std::fs::File>,
     events: std::collections::VecDeque<egui::Event>,
@@ -82,6 +83,7 @@ impl Review {
             reopen,
             profiles: env::var_os("VOXTRACK_QA_PROFILES").is_some() && !static_only,
             frames: vec![],
+            before_batch: vec![],
             captured: false,
             events: Default::default(),
         }))
@@ -412,7 +414,86 @@ impl Desktop {
                     return Ok(());
                 }
                 snapshot!("review");
+                q.click(ctx, ("who", 0usize))?;
+                q.index = 81;
+            }
+            82 => {
+                ensure!(
+                    matches!(self.dialog, Some(Dialog::Correct(_)))
+                        && self.review.selected == BTreeSet::from([0]),
+                    "Clicking a speaker should target one line"
+                );
+                q.click(ctx, "speaker-list")?;
+            }
+            83 => q.click(ctx, ("option", "speaker-list", 1usize))?,
+            84 => {
+                ensure!(matches!(self.dialog,Some(Dialog::Correct(ref label)) if label=="Unknown"));
+                q.click(ctx, "confirm")?;
+            }
+            85 => {
+                ensure!(self.dialog.is_none() && self.review.rows[0].speaker.name == "Unknown");
+                self.toast = None;
+                snapshot!("unknown");
+                q.click(ctx, "fix-unknown")?;
+            }
+            86 => {
+                let expected: BTreeSet<_> = self
+                    .review
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| {
+                        r.speaker.name == "Unknown"
+                            && r.speaker.track.is_none()
+                            && r.speaker.profile.is_none()
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                ensure!(
+                    expected.contains(&0)
+                        && self.review.selected == expected
+                        && matches!(self.dialog, Some(Dialog::Correct(_))),
+                    "Unknown selection mismatch"
+                );
+                q.click(ctx, "speaker-name")?;
+                q.type_text("Narrator");
+            }
+            87 => {
+                ensure!(
+                    matches!(self.dialog,Some(Dialog::Correct(ref label)) if label=="Narrator")
+                );
+                snapshot!("assign-unknown");
+                q.before_batch = self.review.rows.clone();
+                q.click(ctx, "confirm")?;
+            }
+            88 => {
+                let saved =
+                    session_store::Store::open(&self.cfg.storage)?.load(self.history[0].id)?;
+                ensure!(
+                    self.review.rows == saved
+                        && self.transcript.rows == saved
+                        && q.before_batch.len() == saved.len()
+                );
+                for (mut before, after) in q.before_batch.drain(..).zip(&saved) {
+                    if before.speaker.name == "Unknown"
+                        && before.speaker.track.is_none()
+                        && before.speaker.profile.is_none()
+                    {
+                        before.speaker = Speaker {
+                            name: "Narrator".into(),
+                            corrected: true,
+                            confidence: 1.,
+                            ..Default::default()
+                        };
+                    }
+                    ensure!(
+                        &before == after,
+                        "Batch assignment touched the wrong line or altered words"
+                    );
+                }
+                self.toast = None;
                 q.click(ctx, ("row", 0usize))?;
+                q.index = 15;
             }
             16 => {
                 ensure!(self.review.selected.contains(&0), "Select row 1");
@@ -708,11 +789,158 @@ impl Desktop {
                     self.history.len() == 1,
                     "Preview unexpectedly created a new session"
                 );
+                q.click(ctx, "Studio")?;
+            }
+            52 => {
+                ensure!(self.page == Page::Studio);
+                q.click(ctx, "camera-pick")?;
+            }
+            53 => q.click(ctx, ("option", "camera-pick", self.camera_options().len()))?,
+            54 => {
+                ensure!(!self.cfg.use_camera);
+                q.click(ctx, "language")?;
+            }
+            55 => q.click(ctx, ("option", "language", 2usize))?,
+            56 => {
+                ensure!(self.cfg.language == Language::English);
+                q.click(ctx, "one-speaker")?;
+            }
+            57 => {
+                ensure!(
+                    matches!(self.dialog, Some(Dialog::Solo(_))) && self.next_speaker.is_none()
+                );
+                q.click(ctx, "speaker-name")?;
+                q.type_text("Presenter");
+            }
+            58 => {
+                ensure!(matches!(self.dialog,Some(Dialog::Solo(ref s)) if s=="Presenter"));
+                snapshot!("one-speaker");
+                q.click(ctx, "confirm")?;
+            }
+            59 => {
+                ensure!(
+                    self.dialog.is_none()
+                        && self.next_speaker.as_deref() == Some("Presenter")
+                        && self.run.is_none()
+                );
+                snapshot!("armed");
+                q.click(ctx, "clear-solo")?;
+                q.index = 88;
+            }
+            89 => {
+                ensure!(self.next_speaker.is_none(), "Clear one speaker");
+                q.click(ctx, "one-speaker")?;
+            }
+            90 => {
+                ensure!(matches!(self.dialog,Some(Dialog::Solo(ref s)) if s.is_empty()));
+                q.click(ctx, "speaker-name")?;
+                q.type_text("Narrator");
+            }
+            91 => q.click(ctx, "confirm")?,
+            92 => {
+                ensure!(self.next_speaker.as_deref() == Some("Narrator") && self.run.is_none());
+                q.click(ctx, "record")?;
+            }
+            93 => {
+                ensure!(
+                    self.next_speaker.is_none()
+                        && self.run.as_ref().and_then(Engine::single_speaker) == Some("Narrator"),
+                    "One speaker was not transferred to the recording"
+                );
+                if self.transcript.rows.is_empty() {
+                    return Ok(());
+                }
+                ensure!(!self.monitor.camera_ok && self.monitor.metrics.attribution.manual > 0);
+                snapshot!("one-speaker-live");
+            }
+            94 => {
+                if self.run.is_some() {
+                    return Ok(());
+                }
+                ensure!(
+                    self.history.len() == 2
+                        && self.next_speaker.is_none()
+                        && self.profiles.is_empty()
+                );
+                let saved =
+                    session_store::Store::open(&self.cfg.storage)?.load(self.history[0].id)?;
+                ensure!(
+                    !saved.is_empty()
+                        && saved == self.transcript.rows
+                        && saved.iter().all(|r| r.speaker.corrected
+                            && r.speaker.name == "Narrator"
+                            && r.speaker.profile.is_none()
+                            && r.speaker.track.is_none()),
+                    "Saved solo session mismatch"
+                );
+                let settings = fs::read_to_string(&self.cfg_path)?;
+                ensure!(
+                    !settings.contains("Narrator") && !settings.contains("Presenter"),
+                    "Label persisted in preferences"
+                );
+                snapshot!("one-speaker-finished");
+                q.before_batch = saved;
+                q.click(ctx, "History")?;
+            }
+            95 => q.click(ctx, ("history", self.history[0].id))?,
+            96 => {
+                if self.page != Page::Review {
+                    return Ok(());
+                }
+                ensure!(
+                    self.review.rows == q.before_batch && self.review.rows.len() >= 2,
+                    "Reopening the labeled session failed"
+                );
+                q.click(ctx, ("who", 0usize))?;
+            }
+            97 => q.click(ctx, "speaker-list")?,
+            98 => {
+                q.click(ctx, ("option", "speaker-list", 1usize))?;
+                // Step 99 is the normal exit for the shorter checks.
+                q.index = 99;
+            }
+            100 => {
+                ensure!(matches!(self.dialog,Some(Dialog::Correct(ref value)) if value=="Unknown"));
+                q.click(ctx, "confirm")?;
+            }
+            101 => {
+                ensure!(self.review.rows[0].speaker.name == "Unknown" && self.dialog.is_none());
+                q.click(ctx, "fix-unknown")?;
+            }
+            102 => {
+                ensure!(
+                    self.review.selected == BTreeSet::from([0])
+                        && matches!(self.dialog,Some(Dialog::Correct(ref value)) if value=="Narrator"),
+                    "Single existing name was not offered"
+                );
+                let stored =
+                    session_store::Store::open(&self.cfg.storage)?.load(self.history[0].id)?;
+                ensure!(
+                    stored == self.review.rows && stored[0].speaker.name == "Unknown",
+                    "Offering a label must not modify the transcript"
+                );
+                snapshot!("speaker-suggestion");
+                q.click(ctx, "confirm")?;
+            }
+            103 => {
+                let stored =
+                    session_store::Store::open(&self.cfg.storage)?.load(self.history[0].id)?;
+                ensure!(
+                    stored == q.before_batch
+                        && stored == self.review.rows
+                        && stored == self.transcript.rows,
+                    "The confirmed correction did not restore the original lines and timings"
+                );
+                q.index = 98;
             }
             _ => {
                 let mut dts = q.frames.clone();
                 dts.sort_unstable_by(f32::total_cmp);
                 let mut data = serde_json::json!({"frames":dts.len(),"lines":self.transcript.rows.len(),"gallery_verified":q.profiles,"selectors_verified":q.selectors,"restart_verified":q.reopen});
+                data["batch_unknown_verified"] = serde_json::json!(!q.static_only);
+                data["one_speaker_verified"] = serde_json::json!(q.profiles);
+                data["suggestion_verified"] =
+                    serde_json::json!(q.profiles && self.review.rows == q.before_batch);
                 if !dts.is_empty() {
                     data["mean_fps"] =
                         serde_json::json!(dts.len() as f32 / dts.iter().sum::<f32>());

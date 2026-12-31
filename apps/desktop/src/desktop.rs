@@ -33,6 +33,17 @@ use background::{Devices, Message, Transfer};
 use dialogs::Dialog;
 use transcript::Transcript;
 
+/// A camera track keeps one lane, and with it one color, in the roster
+/// and the transcript margin. The camera overlay keeps its status colors.
+fn lane(track: Option<TrackId>, profile: Option<ProfileId>) -> Option<usize> {
+    track
+        .or(profile.map(|id| id as u64))
+        .map(|id| id as usize % LANES)
+}
+fn manual_label(s: &Speaker) -> bool {
+    s.corrected && !matches!(s.name.as_str(), "Unknown" | "Off-camera")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Studio,
@@ -71,6 +82,8 @@ pub struct Desktop {
     settings_tab: SettingsTab,
     monitor: Monitor,
     pending_record: bool,
+    // Pending only until the next recording starts. Never serialized.
+    next_speaker: Option<String>,
     closing: bool,
     stopping: bool,
     camera: Option<egui::TextureHandle>,
@@ -141,6 +154,7 @@ impl Desktop {
             settings_tab: SettingsTab::default(),
             monitor: Monitor::default(),
             pending_record: false,
+            next_speaker: None,
             closing: false,
             stopping: false,
             camera: None,
@@ -288,8 +302,16 @@ impl Desktop {
             settings.speech = Backend::Cpu;
             settings.vision = Backend::Cpu;
         }
-        match Engine::start(settings.clone(), record, replay, self.cache.clone()) {
+        let result = if let Some(label) = self.next_speaker.as_deref().filter(|_| record) {
+            Engine::record_as(settings.clone(), replay, self.cache.clone(), label)
+        } else {
+            Engine::start(settings.clone(), record, replay, self.cache.clone())
+        };
+        match result {
             Ok(run) => {
+                if record {
+                    self.next_speaker = None;
+                }
                 self.running_settings = Some(settings);
                 self.run = Some(run);
             }
@@ -423,7 +445,7 @@ impl Desktop {
             {
                 self.stop();
                 if self.cfg.use_camera {
-                    self.notify("Camera changed. Start preview to check it.");
+                    self.notify("Camera settings changed. Preview ended.");
                 }
             }
         }
@@ -463,60 +485,45 @@ impl Desktop {
             &mut self.transcript
         }
     }
-    fn message_overlay(&mut self, ui: &Ui, body: Rect) {
-        let p = self.theme;
-        if let Some((s, error, t)) = &self.toast {
-            let time = if *error { 12 } else { 4 };
-            let w = (body.width() - 40.).min(520.);
-            let galley = ui
-                .painter()
-                .layout(s.to_string(), regular(13.), p.fg, w - 76.);
-            let h = (galley.size().y + 25.).max(46.);
-            let box_rect = rect(body.center().x - w / 2., body.bottom() - h - 14., w, h);
-            let fg = if *error { p.orange } else { p.mint };
-            let painter = ui.ctx().layer_painter(egui::LayerId::new(
-                egui::Order::Foreground,
-                Id::unique("notice"),
-            ));
-            painter.rect(
-                box_rect,
-                10,
-                p.high,
-                Stroke::new(1., tint(fg, 120)),
-                StrokeKind::Inside,
-            );
-            painter.text(
-                pos2(box_rect.left() + 20., box_rect.center().y),
-                Align2::CENTER_CENTER,
-                if *error {
-                    ic::WARNING_CIRCLE
-                } else {
-                    ic::CHECK_CIRCLE
-                },
-                icon_font(19.),
-                fg,
-            );
-            painter.galley(
-                pos2(
-                    box_rect.left() + 39.,
-                    box_rect.top() + (h - galley.size().y) / 2.,
-                ),
-                galley,
-                p.fg,
-            );
-            painter.text(
-                pos2(box_rect.right() - 19., box_rect.center().y),
-                Align2::CENTER_CENTER,
-                ic::X,
-                icon_font(15.),
-                p.dim,
-            );
-            if t.elapsed() > Duration::from_secs(time)
-                || hit(ui, box_rect, "dismiss-message").clicked()
-            {
-                self.toast = None;
-            }
+    /// The status strip has a reserved slot. A notice must never steal a
+    /// click from the input controls, the recording timer or the save retry.
+    fn notice(&mut self, ui: &Ui, slot: Rect) -> bool {
+        let Some((s, error, t)) = &self.toast else {
+            return false;
+        };
+        let ttl = Duration::from_secs(if *error { 12 } else { 4 });
+        if t.elapsed() > ttl {
+            self.toast = None;
+            return false;
         }
+        let p = self.theme;
+        let fg = if *error { p.orange } else { p.mint };
+        let width = (measure(ui, s, regular(13.)) + 70.).min(slot.width());
+        let r = rect(slot.left(), slot.center().y - 16., width, 32.);
+        ui.painter().rect_filled(r, 8, tint(fg, 20));
+        icon(
+            ui,
+            r.left_center() + vec2(16., 0.),
+            if *error {
+                ic::WARNING_CIRCLE
+            } else {
+                ic::CHECK_CIRCLE
+            },
+            18.,
+            fg,
+        );
+        single(
+            ui,
+            at(r, 32., 0., r.width() - 64., r.height()),
+            s,
+            regular(13.),
+            p.fg,
+        );
+        icon(ui, r.right_center() - vec2(15., 0.), ic::X, 14., p.dim);
+        if hit(ui, r, "dismiss-message").on_hover_text(s).clicked() {
+            self.toast = None;
+        }
+        true
     }
 }
 
@@ -542,7 +549,15 @@ impl eframe::App for Desktop {
         if self.storage_error.is_some() {
             self.recover_storage(ui);
             self.dialogs(ui.ctx());
-            self.message_overlay(ui, full);
+            self.notice(
+                ui,
+                rect(
+                    full.left() + 16.,
+                    full.bottom() - 46.,
+                    full.width() - 32.,
+                    40.,
+                ),
+            );
             #[cfg(feature = "qa")]
             self.check_render(ui.ctx());
             return;
@@ -560,8 +575,10 @@ impl eframe::App for Desktop {
         if self.config_dirty.is_some() && !self.save_failed {
             ui.ctx().request_repaint_after(Duration::from_millis(180));
         }
-        self.message_overlay(ui, body);
         self.dialogs(ui.ctx());
+        if self.toast.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(60));
+        }
         #[cfg(feature = "qa")]
         self.check_render(ui.ctx());
     }

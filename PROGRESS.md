@@ -334,3 +334,10 @@ See [Windows 0.1.0 verification](#windows-010-verification) for the latest resul
 - Added an engine entry point for an explicit recording label. It shares the normal word grouping, timing and autosave path. It skips active speaker inference, creates no profile and preserves camera preferences.
 - All ten opt-in licensed engine scenarios plus the label validation test passed on Vulkan. Two consecutive microphone-only replays in the same model cache verified the first label on disk, an empty gallery and no label on the following recording. Unit tests cover reserved names, timing, manual counts and automatic mode.
 - Automatic mode can still withhold a match. A manually labeled recording assigns interruptions to the chosen speaker too. The desktop controls and bulk review flow are being checked separately.
+
+## Studio speaker review · 31 December 2026
+
+- Merged the recorder's colored tracks, turn grouping and icon with Studio's sidebar, setup and input selectors. Separate speakers stay separate across search results, pauses, uncertain lines and color collisions. New notices use the status bar after a native test found a message could cover an input.
+- One speaker applies to the next recording only. The Unknown button targets existing unassigned lines. When all other lines agree, it offers that label for confirmation. No changes are written before confirmation. Performance reports the original attribution counts and why words were withheld.
+- Formatting, Clippy and 116 release tests passed on CPU and Vulkan. Full and compact Windows replay flows verified selecting Unknown lines, editing, reloading, canceling a pending name, saving a solo session and confirming a suggestion. The final confirmation restored every saved word and timestamp. The full, compact and CPU-safe selector restart checks passed.
+- A manual name labels all speech in that recording, including interruptions. Automatic attribution still needs video evidence and can leave words unnamed. The package checks will run on the combined build.

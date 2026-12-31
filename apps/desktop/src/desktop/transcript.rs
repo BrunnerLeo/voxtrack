@@ -2,15 +2,91 @@ use super::*;
 use audio_capture::playback::Playback;
 use egui::ScrollArea;
 
+/// Left edge of the text column. The margin before it carries one lane per
+/// speaker track, so a glance down the page shows who held the floor.
+const GUTTER: f32 = 64.;
+/// Right column for timestamps.
+const TIMES: f32 = 96.;
+/// Reading size of transcript text.
+const BODY: f32 = 15.5;
+/// Space above a change of speaker, including the line with the name.
+const TURN: f32 = 36.;
+/// Space above a line that continues the same speaker.
+const CONTINUED: f32 = 2.;
+const TAIL: f32 = 6.;
+
+fn text_width(width: f32) -> f32 {
+    (width - GUTTER - TIMES).max(60.)
+}
+fn lane_x(left: f32, lane: Option<usize>) -> f32 {
+    left + 30. + lane.unwrap_or(LANES) as f32 * 6.
+}
+fn unknown(speaker: &Speaker) -> bool {
+    speaker.track.is_none() && speaker.profile.is_none() && speaker.name == "Unknown"
+}
+
+/// A reused color never implies the same person. A filtered-out or uncertain
+/// line, a long pause and an explicit correction all start a fresh turn.
+fn continues(rows: &[Segment], previous: Option<usize>, index: usize) -> bool {
+    let Some(j) = previous.filter(|&j| j + 1 == index) else {
+        return false;
+    };
+    let (a, b) = (&rows[j], &rows[index]);
+    let (left, right) = (&a.speaker, &b.speaker);
+    b.start.saturating_sub(a.end) < 1300
+        && (right.track.is_some() || right.profile.is_some() || manual_label(right))
+        && left.track == right.track
+        && left.profile == right.profile
+        && left.corrected == right.corrected
+        && left.name == right.name
+}
+
 #[derive(Default)]
 struct Layout {
     width: f32,
     query: String,
     next: usize,
+    unknown: usize,
+    assigned: std::collections::BTreeMap<String, usize>,
+    occupied: [bool; LANES],
     entries: Vec<(usize, f32, f32)>,
     height: f32,
 }
 impl Layout {
+    // Match the roster first. Assign spare colors to hand-entered names in
+    // order of appearance, independent of the current search.
+    fn reserve_lanes(&mut self, added: &[Segment]) {
+        for s in added.iter().map(|r| &r.speaker) {
+            if let Some(i) = lane(s.track, s.profile) {
+                self.occupied[i] = true;
+                if s.profile.is_some() || manual_label(s) {
+                    self.assigned.entry(s.name.clone()).or_insert(i);
+                }
+            }
+        }
+        for s in added.iter().map(|r| &r.speaker).filter(|s| manual_label(s)) {
+            if !self.assigned.contains_key(&s.name) {
+                let slot = self
+                    .occupied
+                    .iter()
+                    .position(|&used| !used)
+                    .unwrap_or(self.assigned.len() % LANES);
+                self.assigned.insert(s.name.clone(), slot);
+                self.occupied[slot] = true;
+            }
+        }
+    }
+
+    fn speaker_lane(&self, speaker: &Speaker) -> Option<usize> {
+        lane(speaker.track, speaker.profile).or_else(|| {
+            if manual_label(speaker) {
+                self.assigned.get(&speaker.name).copied()
+            } else {
+                None
+            }
+        })
+    }
+
     /// Shift-click operates on consecutive visible search results. The source
     /// row numbers can contain gaps where another speaker was filtered out.
     fn select(
@@ -64,6 +140,37 @@ impl Transcript {
         self.selected.clear();
         self.anchor = None;
     }
+    // Only offer a name the user can verify against this transcript. Any
+    // other named person, unresolved track or off-camera line cancels it.
+    fn sole_label(&self) -> Option<String> {
+        let mut speakers = self.rows.iter().map(|r| &r.speaker).filter(|s| !unknown(s));
+        let first = speakers.next()?;
+        let named = |s: &Speaker| s.profile.is_some() || manual_label(s);
+        if !named(first)
+            || speakers.any(|s| !named(s) || s.name != first.name || s.profile != first.profile)
+        {
+            return None;
+        }
+        Engine::recording_label(&first.name).ok()
+    }
+    pub(super) fn selected_unknown(&self) -> bool {
+        !self.selected.is_empty()
+            && self
+                .selected
+                .iter()
+                .all(|&i| self.rows.get(i).is_some_and(|r| unknown(&r.speaker)))
+    }
+    fn select_unknown(&mut self) {
+        self.clear_selection();
+        self.selected.extend(
+            self.rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| unknown(&r.speaker))
+                .map(|(i, _)| i),
+        );
+    }
+
     pub fn invalidate(&mut self) {
         self.clear_selection();
         self.layout = Layout::default();
@@ -104,7 +211,11 @@ impl Transcript {
         }
         let query = self.query.trim().to_lowercase();
         let layout = &mut self.layout;
+        if self.rows.len() > layout.next {
+            layout.reserve_lanes(&self.rows[layout.next..]);
+        }
         for (i, s) in self.rows.iter().enumerate().skip(layout.next) {
+            layout.unknown += usize::from(unknown(&s.speaker));
             if !query.is_empty()
                 && !s.speaker.name.to_lowercase().contains(&query)
                 && !s.text.to_lowercase().contains(&query)
@@ -112,17 +223,18 @@ impl Transcript {
             {
                 continue;
             }
-            let h = ui
-                .painter()
-                .layout(
-                    s.text.clone(),
-                    regular(15.5),
-                    Color32::WHITE,
-                    (width - 99.).max(60.),
-                )
-                .size()
-                .y
-                + 61.;
+            let lead = if continues(&self.rows, layout.entries.last().map(|e| e.0), i) {
+                CONTINUED
+            } else {
+                TURN
+            };
+            let text = ui.painter().layout(
+                s.text.clone(),
+                regular(BODY),
+                Color32::WHITE,
+                text_width(width),
+            );
+            let h = text.size().y + lead + TAIL;
             layout.entries.push((i, layout.height, h));
             layout.height += h;
         }
@@ -140,6 +252,7 @@ impl Transcript {
 enum Action {
     Edit,
     Correct,
+    Unknown,
     Seek(usize),
     Export,
     Jump,
@@ -323,7 +436,7 @@ fn document_mark(ui: &Ui, p: Theme, center: Pos2) {
     );
     for i in 0..2 {
         let y = sheet.top() + 19. + i as f32 * 27.;
-        let ink = if i == 0 { p.mint } else { p.blue };
+        let ink = p.voice(Some(i));
         paint.circle_filled(pos2(sheet.left() + 14., y), 3.7, ink);
         for (dy, length, fg) in [
             (0., if i == 0 { 21. } else { 27. }, ink),
@@ -394,9 +507,16 @@ impl Desktop {
                 .as_ref()
                 .is_some_and(|s| s.recorded && s.finished);
         let has_rows = !doc.rows.is_empty();
+        let width = r.width() - 8.;
+        doc.sync_layout(ui, width);
         let mut action = None;
-        section_title(ui, p, r, ic::TEXT_ALIGN_LEFT, "Transcript");
         let y = r.top() + 27.;
+        let compact_title = r.width() < 425. && doc.layout.unknown > 0;
+        if compact_title {
+            text(ui, pos2(r.left() + 15., y), "Transcript", strong(16.), p.fg);
+        } else {
+            section_title(ui, p, r, ic::TEXT_ALIGN_LEFT, "Transcript");
+        }
         let end = r.right() - 15.;
         let mut start = end - 99.;
         if has_rows
@@ -432,7 +552,40 @@ impl Desktop {
                 ui.memory_mut(|m| m.request_focus(ui.make_persistent_id("filter")));
             }
         }
-        if r.width() > 445. && has_rows {
+        if doc.layout.unknown > 0 && !doc.find && has_rows {
+            let count = doc.layout.unknown;
+            let label = format!("{count} Unknown");
+            let room = start - r.left() - if compact_title { 114. } else { 154. };
+            let needed = measure(ui, &label, strong(13.)) + 18.;
+            let (glyph, title, w) = if room >= needed + 26. {
+                (ic::USER_SWITCH, label, needed + 26.)
+            } else if room >= needed {
+                ("", label, needed)
+            } else {
+                let compact = count.to_string();
+                let w = measure(ui, &compact, strong(13.)) + 42.;
+                (ic::USER_SWITCH, compact, w)
+            };
+            start -= w + 6.;
+            if button(
+                ui,
+                p,
+                rect(start, y - 16., w, 32.),
+                "fix-unknown",
+                glyph,
+                &title,
+                Kind::Subtle,
+            )
+            .on_hover_text(format!(
+                "Choose a speaker for all {count} lines marked Unknown in this transcript"
+            ))
+            .clicked()
+            {
+                doc.select_unknown();
+                action = Some(Action::Unknown);
+            }
+        }
+        if start - r.left() > 184. && has_rows {
             start -= 38.;
             if glyph(
                 ui,
@@ -445,7 +598,7 @@ impl Desktop {
                 action = Some(Action::Jump);
             }
         }
-        if has_rows && r.width() > 510. {
+        if has_rows && start - r.left() > 184. {
             start -= 38.;
             if glyph(
                 ui,
@@ -578,8 +731,10 @@ impl Desktop {
                 1.
             };
         let viewport = rect(r.left() + 1., top + 1., r.width() - 2., bottom - top - 2.);
-        let width = viewport.width() - 6.;
-        doc.sync_layout(ui, width);
+        // A search edit may have changed the filter since drawing the header.
+        if doc.query != doc.layout.query {
+            doc.sync_layout(ui, width);
+        }
         if !has_rows && partial.is_empty() {
             let state = if waiting {
                 Blank::Loading
@@ -620,86 +775,144 @@ impl Desktop {
             } else {
                 Some(
                     ui.painter()
-                        .layout(partial, regular(15.5), p.dim, (width - 99.).max(60.)),
+                        .layout(partial, regular(BODY), p.dim, text_width(width)),
                 )
             };
             scroll.show_viewport(&mut list, |ui, view| {
                 let base = ui.max_rect().min;
                 let layout = &doc.layout;
-                let total = layout.height + part.as_ref().map_or(0., |g| g.size().y + 61.);
+                let total = layout.height + part.as_ref().map_or(0., |g| g.size().y + TURN + TAIL);
                 ui.set_min_size(vec2(width, total.max(0.)));
+                let clip = ui.clip_rect();
+                for i in 0..=LANES {
+                    let x = lane_x(base.x, Some(i)) + 2.;
+                    line(
+                        ui,
+                        pos2(x, clip.top()),
+                        pos2(x, clip.bottom()),
+                        tint(p.line, 130),
+                    );
+                }
                 let first = layout
                     .entries
                     .partition_point(|(_, y, h)| y + h < view.top());
-                for &(idx, offset, h) in &layout.entries[first..] {
+                for (k, &(idx, offset, h)) in layout.entries.iter().enumerate().skip(first) {
                     if offset > view.bottom() {
                         break;
                     }
                     let s = &doc.rows[idx];
+                    let turn = !continues(
+                        &doc.rows,
+                        k.checked_sub(1).map(|j| layout.entries[j].0),
+                        idx,
+                    );
+                    let ends = layout
+                        .entries
+                        .get(k + 1)
+                        .is_none_or(|e| !continues(&doc.rows, Some(idx), e.0));
                     let row = rect(base.x, base.y + offset, width, h);
+                    let text_top = row.top() + if turn { TURN } else { CONTINUED };
                     let selected = doc.selected.contains(&idx);
                     let playing =
                         doc.position >= s.start && doc.position < s.end && doc.player.is_some();
-                    let strip = rect(row.left() + 4., row.top() + 3., row.width() - 5., h - 6.);
+                    let strip = Rect::from_min_max(
+                        pos2(row.left() + 6., row.top() + if turn { 10. } else { 0. }),
+                        pos2(row.right() - 4., row.bottom() - 1.),
+                    );
                     let hover = ui.rect_contains_pointer(strip);
                     if selected || playing || hover {
                         ui.painter().rect_filled(
                             strip,
-                            8,
+                            7,
                             if selected || playing {
-                                tint(p.mint, 21)
+                                tint(p.mint, 28)
                             } else {
                                 p.surface
                             },
                         );
                     }
-                    if playing {
-                        ui.painter().rect_filled(
-                            rect(strip.left(), strip.top() + 6., 3., strip.height() - 12.),
-                            2,
-                            p.mint,
-                        );
-                    }
-                    let tag = match s.speaker.track.or(s.speaker.profile.map(|a| a as u64)) {
-                        Some(id) => [p.mint, p.blue, p.purple, p.orange][id as usize % 4],
-                        None if s.speaker.corrected => p.mint,
-                        None => p.muted,
-                    };
-                    let at_y = row.top() + 24.;
-                    let x = row.left() + 61.;
+                    let track = layout.speaker_lane(&s.speaker);
+                    let hue = p.voice(track);
+                    let lane_left = lane_x(base.x, track);
+                    ui.painter().rect_filled(
+                        Rect::from_min_max(
+                            pos2(lane_left, row.top() + if turn { 14. } else { -3. }),
+                            pos2(
+                                lane_left + 4.,
+                                row.bottom() - if ends { TAIL - 2. } else { 0. },
+                            ),
+                        ),
+                        2,
+                        hue,
+                    );
+                    let x = base.x + GUTTER;
                     if hover || selected {
-                        let check = rect(row.left() + 14., at_y - 14., 32., 32.);
                         icon(
                             ui,
-                            check.center(),
+                            pos2(row.left() + 18., text_top + 11.5),
                             if selected {
                                 ic::CHECK_SQUARE
                             } else {
                                 ic::SQUARE
                             },
-                            21.,
-                            if selected { p.mint } else { p.dim },
-                        );
-                    } else {
-                        badge(
-                            ui,
-                            pos2(row.left() + 30., at_y + 8.),
-                            16.,
-                            &s.speaker.name,
-                            tag,
+                            18.,
+                            if selected { p.mint } else { p.muted },
                         );
                     }
-                    let right = row.right() - 13.;
-                    let jump = rect(right - 84., at_y - 12., 82., 24.);
-                    let name = rect(x, at_y - 12., jump.left() - x - 4., 24.);
-                    single(ui, name, &s.speaker.name, strong(14.), tag);
+                    let right = row.right() - 18.;
+                    let jump = rect(right - 72., text_top, 78., 23.);
+                    if turn {
+                        let name = rect(x, row.top() + 11., row.right() - x - 16., 24.);
+                        let who = hit(ui, name, ("who", idx));
+                        let hovered = who.hovered() || who.has_focus();
+                        let tag = if track.is_some() { hue } else { p.dim };
+                        let pen = if unknown(&s.speaker) {
+                            ic::USER_SWITCH
+                        } else {
+                            ic::PENCIL_SIMPLE
+                        };
+                        let w = measure(ui, &s.speaker.name, strong(13.5)).min(name.width() - 27.);
+                        single(
+                            ui,
+                            rect(x, name.top(), w + 2., name.height()),
+                            &s.speaker.name,
+                            strong(13.5),
+                            if hovered { p.mint } else { tag },
+                        );
+                        if hovered || unknown(&s.speaker) {
+                            icon(
+                                ui,
+                                pos2(x + w + 14., name.center().y),
+                                pen,
+                                15.,
+                                if hovered { p.mint } else { p.muted },
+                            );
+                        }
+                        if who
+                            .on_hover_text(if unknown(&s.speaker) {
+                                "No confident speaker match. Click to label this line."
+                            } else {
+                                "Change the speaker for this line"
+                            })
+                            .clicked()
+                        {
+                            doc.selected.clear();
+                            doc.selected.insert(idx);
+                            doc.anchor = Some(idx);
+                            action = Some(Action::Correct);
+                        }
+                    }
                     let clock_hit = hit(ui, jump, ("at", idx));
                     centered(
                         ui,
                         jump.center(),
                         timestamp(s.start),
-                        mono(12.5),
-                        if clock_hit.hovered() { p.mint } else { p.muted },
+                        mono(12.),
+                        if clock_hit.hovered() || playing {
+                            p.mint
+                        } else {
+                            p.muted
+                        },
                     );
                     if clock_hit
                         .on_hover_text(if playable {
@@ -711,21 +924,13 @@ impl Desktop {
                     {
                         action = Some(Action::Seek(idx));
                     }
-                    let galley = ui.painter().layout(
-                        s.text.clone(),
-                        regular(15.5),
-                        p.fg,
-                        (width - 99.).max(60.),
-                    );
-                    ui.painter().galley(pos2(x, row.top() + 41.), galley, p.fg);
-                    let body = rect(row.left() + 5., row.top() + 37., width - 7., h - 39.);
-                    let lhs = rect(
-                        row.left() + 6.,
-                        row.top() + 4.,
-                        jump.left() - row.left() - 8.,
-                        33.,
-                    );
-                    let resp = hit(ui, body, ("row", idx)).union(hit(ui, lhs, ("who", idx)));
+                    let galley =
+                        ui.painter()
+                            .layout(s.text.clone(), regular(BODY), p.fg, text_width(width));
+                    ui.painter().galley(pos2(x, text_top), galley, p.fg);
+                    let reach = jump.left() - row.left() - 10.;
+                    let body = rect(row.left() + 6., text_top, reach, row.bottom() - text_top);
+                    let resp = hit(ui, body, ("row", idx));
                     if resp.clicked() {
                         let shift = ui.input(|i| i.modifiers.shift);
                         layout.select(&mut doc.selected, &mut doc.anchor, idx, shift);
@@ -741,19 +946,18 @@ impl Desktop {
                         doc.anchor = Some(idx);
                         action = Some(Action::Correct);
                     }
-                    hline(ui, strip, row.bottom(), tint(p.line, 165));
                 }
                 if let Some(g) = part {
                     let y = base.y + layout.height;
-                    icon(ui, pos2(base.x + 30., y + 28.), ic::WAVEFORM, 20., p.mint);
                     text(
                         ui,
-                        pos2(base.x + 61., y + 23.),
+                        pos2(base.x + GUTTER, y + 24.),
                         "Transcribing…",
-                        strong(13.),
-                        p.mint,
+                        strong(12.5),
+                        p.muted,
                     );
-                    ui.painter().galley(pos2(base.x + 61., y + 42.), g, p.dim);
+                    ui.painter()
+                        .galley(pos2(base.x + GUTTER, y + TURN), g, p.dim);
                 }
             });
         }
@@ -877,6 +1081,9 @@ impl Desktop {
                 }
             }
             Some(Action::Correct) => self.dialog = Some(Dialog::Correct(String::new())),
+            Some(Action::Unknown) => {
+                self.dialog = Some(Dialog::Correct(doc.sole_label().unwrap_or_default()));
+            }
             Some(Action::Seek(i)) => {
                 if let Err(e) = doc.seek(i, &self.cfg.storage, playable) {
                     self.error(e);
@@ -967,6 +1174,197 @@ mod tests {
             assert_eq!(doc.position, 3_602_000);
         });
     }
+    #[test]
+    fn consecutive_lines_of_one_speaker_form_a_turn() {
+        let mut doc = Transcript::default();
+        for (i, track) in [1, 1, 2, 1].into_iter().enumerate() {
+            doc.rows.push(Segment {
+                start: i as Ms * 2000,
+                end: i as Ms * 2000 + 1700,
+                text: "Second item.".into(),
+                speaker: Speaker::temporary(track),
+                ..Default::default()
+            });
+        }
+        let ctx = Context::default();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            doc.sync_layout(ui, 490.);
+            let heights: Vec<_> = doc.layout.entries.iter().map(|e| e.2).collect();
+            let named = heights[0];
+            assert_eq!(heights[1], named - TURN + CONTINUED);
+            assert_eq!(heights[2], named);
+            assert_eq!(heights[3], named);
+            // A filtered-out line still separates the two turns.
+            doc.query = "person 1".into();
+            doc.sync_layout(ui, 490.);
+            let heights: Vec<_> = doc.layout.entries.iter().map(|e| e.2).collect();
+            assert_eq!(heights, [named, named - TURN + CONTINUED, named]);
+        });
+    }
+    #[test]
+    fn separate_tracks_and_ambiguous_intervals_never_merge_by_color() {
+        let mut a = Segment {
+            speaker: Speaker::temporary(1),
+            ..Default::default()
+        };
+        a.speaker.name = "Person".into();
+        let mut rows = [a.clone(), a];
+        rows[1].speaker.track = Some(1 + LANES as u64);
+        let layout = Layout::default();
+        assert_eq!(
+            layout.speaker_lane(&rows[0].speaker),
+            layout.speaker_lane(&rows[1].speaker)
+        );
+        assert!(!continues(&rows, Some(0), 1));
+        rows[1].speaker.track = Some(1);
+        assert!(continues(&rows, Some(0), 1));
+        rows[1].start = 1300;
+        assert!(!continues(&rows, Some(0), 1));
+        rows[1].start = 0;
+        rows[1].speaker.corrected = true;
+        assert!(!continues(&rows, Some(0), 1));
+        rows[1].speaker = Speaker::unknown();
+        rows[0].speaker = Speaker::unknown();
+        assert!(!continues(&rows, Some(0), 1));
+    }
+
+    #[test]
+    fn manual_labels_use_free_colors_and_keep_them_across_search() {
+        let mut doc = Transcript::default();
+        for name in ["Narrator", "Reviewer", "Host", "Narrator"] {
+            doc.rows.push(Segment {
+                speaker: Speaker {
+                    name: name.into(),
+                    corrected: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        }
+        doc.rows.push(Segment {
+            speaker: Speaker::temporary(1),
+            ..Default::default()
+        });
+        let ctx = Context::default();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            let colors = |doc: &Transcript| {
+                doc.rows
+                    .iter()
+                    .map(|r| doc.layout.speaker_lane(&r.speaker))
+                    .collect::<Vec<_>>()
+            };
+            doc.sync_layout(ui, 490.);
+            let all = colors(&doc);
+            assert_eq!(all[0], all[3]);
+            assert_eq!(all.iter().flatten().collect::<BTreeSet<_>>().len(), 4);
+            doc.query = "host".into();
+            doc.sync_layout(ui, 490.);
+            assert_eq!(colors(&doc), all);
+        });
+    }
+
+    #[test]
+    fn a_single_existing_label_can_be_suggested_but_requires_confirmation() {
+        let mut doc = Transcript::default();
+        for speaker in [
+            Speaker::unknown(),
+            Speaker {
+                name: "Host".into(),
+                profile: Some(1),
+                ..Default::default()
+            },
+            Speaker::unknown(),
+        ] {
+            doc.rows.push(Segment {
+                speaker,
+                ..Default::default()
+            });
+        }
+        assert!(!doc.selected_unknown());
+        let before = doc.rows.clone();
+        doc.select_unknown();
+        assert!(doc.selected_unknown());
+        assert_eq!(doc.sole_label().as_deref(), Some("Host"));
+        assert!(doc.rows == before);
+        for other in [
+            Speaker::temporary(8),
+            Speaker {
+                name: "Off-camera".into(),
+                ..Default::default()
+            },
+            Speaker {
+                name: "Host".into(),
+                profile: Some(2),
+                ..Default::default()
+            },
+            Speaker {
+                name: "Guest".into(),
+                corrected: true,
+                ..Default::default()
+            },
+        ] {
+            doc.rows[0].speaker = other;
+            assert!(doc.sole_label().is_none());
+            assert!(!doc.selected_unknown());
+        }
+        doc.rows[0].speaker = Speaker::unknown();
+        doc.rows[1].speaker = Speaker::unknown();
+        assert!(doc.sole_label().is_none());
+    }
+
+    #[test]
+    fn batch_targets_only_unknown_lines_and_refreshes_after_changes() {
+        let mut doc = Transcript::default();
+        for speaker in [
+            Speaker::temporary(4),
+            Speaker::unknown(),
+            Speaker {
+                name: "Off-camera".into(),
+                ..Default::default()
+            },
+            Speaker {
+                name: "Host".into(),
+                corrected: true,
+                ..Default::default()
+            },
+            Speaker::unknown(),
+            Speaker {
+                profile: Some(2),
+                ..Speaker::unknown()
+            },
+        ] {
+            doc.rows.push(Segment {
+                speaker,
+                text: "sample".into(),
+                ..Default::default()
+            });
+        }
+        let ctx = Context::default();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            doc.selected.insert(0);
+            doc.sync_layout(ui, 380.);
+            assert_eq!(doc.layout.unknown, 2);
+            doc.select_unknown();
+            assert_eq!(doc.selected, BTreeSet::from([1, 4]));
+            doc.rows.push(Segment {
+                speaker: Speaker::unknown(),
+                ..Default::default()
+            });
+            doc.sync_layout(ui, 380.);
+            assert_eq!(doc.layout.unknown, 3);
+            // New words arriving while the confirmation is open stay out.
+            assert_eq!(doc.selected, BTreeSet::from([1, 4]));
+            for i in [1, 4] {
+                doc.rows[i].speaker = Speaker::temporary(3);
+            }
+            doc.invalidate();
+            doc.sync_layout(ui, 380.);
+            assert_eq!(doc.layout.unknown, 1);
+            doc.select_unknown();
+            assert_eq!(doc.selected, BTreeSet::from([6]));
+        });
+    }
+
     #[test]
     fn clearing_and_invalidating_forget_previous_range_starts() {
         let mut doc = Transcript::default();

@@ -15,6 +15,7 @@ pub(super) enum Dialog {
     Export(Format),
     Edit(usize, String),
     Correct(String),
+    Solo(String),
     Jump(String),
     Face {
         track: TrackId,
@@ -65,6 +66,47 @@ fn actions(ui: &mut Ui, p: Theme, close: &mut bool, label: &str, kind: Kind) -> 
     )
     .clicked()
 }
+fn label_choices(
+    profiles: &[Profile],
+    rows: &[Segment],
+    include_status: bool,
+) -> Vec<(String, String)> {
+    let mut list = vec![(String::new(), "Choose a name or type a label".into())];
+    let mut used = BTreeSet::new();
+    if include_status {
+        for name in ["Unknown", "Off-camera"] {
+            list.push((name.into(), name.into()));
+            used.insert(name);
+        }
+    }
+    for label in profiles.iter().map(|pr| &pr.name).chain(
+        rows.iter()
+            .filter(|s| s.speaker.profile.is_some() || s.speaker.corrected)
+            .map(|s| &s.speaker.name),
+    ) {
+        if used.insert(label.as_str()) && Engine::recording_label(label).is_ok() {
+            list.push((label.clone(), label.clone()));
+        }
+    }
+    list
+}
+
+fn label_field(ui: &mut Ui, p: Theme, value: &mut String, opts: &[(String, String)]) {
+    if opts.len() > 1 {
+        let mut chosen = if opts.iter().any(|(s, _)| s == value) {
+            value.clone()
+        } else {
+            String::new()
+        };
+        let r = section(ui, 38.);
+        if select(ui, p, r, "speaker-list", "", &mut chosen, opts) {
+            *value = chosen;
+        }
+    }
+    let r = section(ui, 38.);
+    edit(ui, p, r, "speaker-name", value, "Speaker label");
+}
+
 fn details(ui: &mut Ui, p: Theme, a: &str, b: &str) {
     let r = section(ui, 22.);
     single(
@@ -135,6 +177,160 @@ impl Desktop {
             self.dialog = Some(item);
         }
     }
+    fn metrics(&self, ui: &mut Ui) {
+        let p = self.theme;
+        let m = &self.monitor.metrics;
+        let name = |s: &String| {
+            if s.is_empty() {
+                "—".to_owned()
+            } else {
+                s.clone()
+            }
+        };
+        let first =
+            |ms: Option<Ms>| ms.map_or("—".to_owned(), |v| format!("{:.2} s", v as f32 / 1000.));
+        ui.spacing_mut().item_spacing.y = 3.;
+        details(
+            ui,
+            p,
+            "Desktop · system CPU",
+            &format!("{:.0} fps   ·   {:.0}%", self.fps.2, m.cpu),
+        );
+        details(ui, p, "Speech backend", &name(&m.engine));
+        details(
+            ui,
+            p,
+            "Detection · recognition",
+            &format!("{}   ·   {}", name(&m.detector), name(&m.encoder)),
+        );
+        let a = m.attribution;
+        let solo = a.manual > 0 || self.run.as_ref().and_then(Engine::single_speaker).is_some();
+        if solo {
+            details(
+                ui,
+                p,
+                "One speaker",
+                &format!("{} labeled by you", a.manual),
+            );
+        } else {
+            details(ui, p, "Active speaker", &name(&m.speaker));
+            if a.total() > 0 {
+                details(
+                    ui,
+                    p,
+                    "Words · visible / off / unknown",
+                    &format!("{}   ·   {}   ·   {}", a.visible, a.off_camera, a.unknown()),
+                );
+                if a.unknown() > 0 {
+                    details(
+                        ui,
+                        p,
+                        "Missing · competing · weak",
+                        &format!("{}   ·   {}   ·   {}", a.missing, a.competing, a.weak),
+                    );
+                }
+                if a.contextual > 0 {
+                    details(
+                        ui,
+                        p,
+                        "Nearby speech evidence",
+                        &format!("{} of {} visible words", a.contextual, a.visible),
+                    );
+                }
+            }
+        }
+        if m.speech_adapter.is_some() && m.speech_adapter == m.vision_adapter {
+            details(
+                ui,
+                p,
+                "Speech · detection GPU",
+                m.speech_adapter.as_deref().unwrap_or_default(),
+            );
+        } else {
+            if let Some(adapter) = &m.speech_adapter {
+                details(ui, p, "Speech GPU", adapter);
+            }
+            if let Some(adapter) = &m.vision_adapter {
+                details(ui, p, "Detection GPU", adapter);
+            }
+        }
+        details(
+            ui,
+            p,
+            "Preview · tracking",
+            &format!("{:.1} fps   ·   {:.1} fps", m.camera_fps, m.tracking_fps),
+        );
+        details(
+            ui,
+            p,
+            "Audio age · peak",
+            &format!("{} ms   ·   {} ms", m.audio_ms, m.max_audio_ms),
+        );
+        details(
+            ui,
+            p,
+            "First partial · first final",
+            &format!(
+                "{}   ·   {}",
+                first(m.first_partial_ms),
+                first(m.first_final_ms)
+            ),
+        );
+        details(
+            ui,
+            p,
+            "Saved word lag · p50 / p95",
+            &format!(
+                "{}   ·   {}",
+                first(m.word_lag_p50_ms),
+                first(m.word_lag_p95_ms)
+            ),
+        );
+        details(
+            ui,
+            p,
+            "Window lag · real-time factor",
+            &format!("{} ms   ·   {:.2}×", m.transcript_ms, m.rtf),
+        );
+        details(
+            ui,
+            p,
+            "Detection · active speaker",
+            &format!("{:.1} ms   ·   {:.1} ms", m.detector_ms, m.speaker_ms),
+        );
+        details(
+            ui,
+            p,
+            "Queue · peak · merged",
+            &format!(
+                "{}   ·   {}   ·   {}",
+                m.depth, m.peak_depth, m.merged_windows
+            ),
+        );
+        details(
+            ui,
+            p,
+            "Dropped audio · video · speech",
+            &format!(
+                "{}   ·   {}   ·   {}",
+                m.dropped_audio, m.dropped_video, m.dropped_windows
+            ),
+        );
+        ui.add_space(9.);
+        body(
+            ui,
+            p,
+            if m.dropped_windows > 0 {
+                "Speech was lost when the queue filled. Review the saved lines for gaps. Select a smaller model for the next recording."
+            } else if m.depth >= 2 || m.peak_depth >= 3 || m.merged_windows > 0 || m.rtf >= 1. {
+                "The decoder has fallen behind. Stop normally to save queued speech. For the next session, try Base or Tiny and lower vision frequency."
+            } else if m.dropped_audio > 0 {
+                "The audio device reported missing data or a timing problem. Check the recording for gaps and review the microphone connection."
+            } else {
+                "Word lag measures time from speech to autosave. A real-time factor over 1 means decoding took longer than the audio."
+            },
+        );
+    }
     fn dialog_content(&mut self, ui: &mut Ui, item: &mut Dialog, close: &mut bool) -> Result<()> {
         use Dialog::*;
         let p = self.theme;
@@ -142,127 +338,11 @@ impl Desktop {
         match item {
             Metrics => {
                 title(ui, p, ic::CHART_BAR, "Performance");
-                let m = &self.monitor.metrics;
-                let name = |s: &String| {
-                    if s.is_empty() {
-                        "—".to_owned()
-                    } else {
-                        s.clone()
-                    }
-                };
-                let first = |ms: Option<Ms>| {
-                    ms.map_or("—".to_owned(), |v| format!("{:.2} s", v as f32 / 1000.))
-                };
-                ui.spacing_mut().item_spacing.y = 3.;
-                details(
-                    ui,
-                    p,
-                    "Desktop · system CPU",
-                    &format!("{:.0} fps   ·   {:.0}%", self.fps.2, m.cpu),
-                );
-                details(ui, p, "Speech backend", &name(&m.engine));
-                details(
-                    ui,
-                    p,
-                    "Detection · recognition",
-                    &format!("{}   ·   {}", name(&m.detector), name(&m.encoder)),
-                );
-                details(ui, p, "Active speaker", &name(&m.speaker));
-                if m.speech_adapter.is_some() && m.speech_adapter == m.vision_adapter {
-                    details(
-                        ui,
-                        p,
-                        "Speech · detection GPU",
-                        m.speech_adapter.as_deref().unwrap_or_default(),
-                    );
-                } else {
-                    if let Some(adapter) = &m.speech_adapter {
-                        details(ui, p, "Speech GPU", adapter);
-                    }
-                    if let Some(adapter) = &m.vision_adapter {
-                        details(ui, p, "Detection GPU", adapter);
-                    }
-                }
-                details(
-                    ui,
-                    p,
-                    "Preview · tracking",
-                    &format!("{:.1} fps   ·   {:.1} fps", m.camera_fps, m.tracking_fps),
-                );
-                details(
-                    ui,
-                    p,
-                    "Audio age · peak",
-                    &format!("{} ms   ·   {} ms", m.audio_ms, m.max_audio_ms),
-                );
-                details(
-                    ui,
-                    p,
-                    "First partial · first final",
-                    &format!(
-                        "{}   ·   {}",
-                        first(m.first_partial_ms),
-                        first(m.first_final_ms)
-                    ),
-                );
-                details(
-                    ui,
-                    p,
-                    "Saved word lag · p50 / p95",
-                    &format!(
-                        "{}   ·   {}",
-                        first(m.word_lag_p50_ms),
-                        first(m.word_lag_p95_ms)
-                    ),
-                );
-                details(
-                    ui,
-                    p,
-                    "Window lag · real-time factor",
-                    &format!("{} ms   ·   {:.2}×", m.transcript_ms, m.rtf),
-                );
-                details(
-                    ui,
-                    p,
-                    "Detection · active speaker",
-                    &format!("{:.1} ms   ·   {:.1} ms", m.detector_ms, m.speaker_ms),
-                );
-                details(
-                    ui,
-                    p,
-                    "Queue · peak · merged",
-                    &format!(
-                        "{}   ·   {}   ·   {}",
-                        m.depth, m.peak_depth, m.merged_windows
-                    ),
-                );
-                details(
-                    ui,
-                    p,
-                    "Dropped audio · video · speech",
-                    &format!(
-                        "{}   ·   {}   ·   {}",
-                        m.dropped_audio, m.dropped_video, m.dropped_windows
-                    ),
-                );
-                ui.add_space(9.);
-                body(
-                    ui,
-                    p,
-                    if m.dropped_windows > 0 {
-                        "Speech was lost when the queue filled. Review the saved lines for gaps. Select a smaller model for the next recording."
-                    } else if m.depth >= 2
-                        || m.peak_depth >= 3
-                        || m.merged_windows > 0
-                        || m.rtf >= 1.
-                    {
-                        "The decoder has fallen behind. Stop normally to save queued speech. For the next session, try Base or Tiny and lower vision frequency."
-                    } else if m.dropped_audio > 0 {
-                        "The audio device reported missing data or a timing problem. Check the recording for gaps and review the microphone connection."
-                    } else {
-                        "Word lag runs from speech to autosave. The real-time factor compares one decode with its audio length. Watch the queue for delays."
-                    },
-                );
+                egui::ScrollArea::vertical()
+                    .id_salt("metrics-scroll")
+                    .auto_shrink([false, true])
+                    .max_height((ctx.content_rect().height() - 170.).max(200.))
+                    .show(ui, |ui| self.metrics(ui));
                 *close = actions(ui, p, close, "Close", Kind::Subtle);
             }
             Privacy => {
@@ -576,38 +656,86 @@ impl Desktop {
                     *close = true;
                 }
             }
-            Correct(value) => {
-                title(ui, p, ic::USER_SWITCH, "Change speaker");
-                let count = self.current().selected.len();
+            Solo(value) => {
+                title(ui, p, ic::USER_FOCUS, "One speaker");
                 body(
                     ui,
                     p,
-                    &format!(
-                        "Apply one label to {count} selected {}. This only changes your transcript.",
-                        if count == 1 { "line" } else { "lines" }
-                    ),
+                    "Every word in the next recording will use this name, even if someone else speaks. The name clears after one recording.",
                 );
-                let mut opts = vec![
-                    (String::new(), "Choose a participant or type a label".into()),
-                    ("Unknown".into(), "Unknown".into()),
-                    ("Off-camera".into(), "Off-camera".into()),
-                ];
-                opts.extend(
-                    self.profiles
-                        .iter()
-                        .map(|pr| (pr.name.clone(), pr.name.clone())),
-                );
-                let mut chosen = if opts.iter().any(|(s, _)| s == value) {
-                    value.clone()
+                ui.add_space(6.);
+                let opts = label_choices(&self.profiles, &[], false);
+                label_field(ui, p, value, &opts);
+                let label = Engine::recording_label(value);
+                if let Err(e) = &label
+                    && !value.is_empty()
+                {
+                    body(ui, p, &e.to_string());
                 } else {
-                    String::new()
-                };
-                let r = section(ui, 38.);
-                if select(ui, p, r, "speaker-list", "", &mut chosen, &opts) {
-                    *value = chosen;
+                    body(
+                        ui,
+                        p,
+                        "This edits the transcript only. Camera and face recognition settings stay as selected.",
+                    );
                 }
-                let r = section(ui, 38.);
-                edit(ui, p, r, "speaker-name", value, "Speaker label");
+                if self.next_speaker.is_some() {
+                    let r = section(ui, 36.);
+                    if button(
+                        ui,
+                        p,
+                        r,
+                        "auto-speaker",
+                        ic::USERS,
+                        "Return to automatic speakers",
+                        Kind::Subtle,
+                    )
+                    .clicked()
+                    {
+                        self.next_speaker = None;
+                        *close = true;
+                    }
+                }
+                if actions(
+                    ui,
+                    p,
+                    close,
+                    "Use for next recording",
+                    setting(label.is_ok() && !self.inputs_locked()),
+                ) {
+                    self.next_speaker = Some(label?);
+                    *close = true;
+                }
+            }
+            Correct(value) => {
+                title(ui, p, ic::USER_SWITCH, "Change speaker");
+                let doc = self.current();
+                let count = doc.selected.len();
+                if doc.selected_unknown() {
+                    let noun = if count == 1 { "line" } else { "lines" };
+                    body(
+                        ui,
+                        p,
+                        &format!(
+                            "You selected {count} {noun} marked Unknown. Confirm the speaker before applying the label."
+                        ),
+                    );
+                } else {
+                    body(
+                        ui,
+                        p,
+                        &format!(
+                            "Apply one label to {count} selected {}. This only changes your transcript.",
+                            if count == 1 { "line" } else { "lines" }
+                        ),
+                    );
+                }
+                let rows = if self.page == Page::Review {
+                    &self.review.rows
+                } else {
+                    &self.transcript.rows
+                };
+                let opts = label_choices(&self.profiles, rows, true);
+                label_field(ui, p, value, &opts);
                 if actions(
                     ui,
                     p,
@@ -868,6 +996,7 @@ impl Desktop {
         self.storage_lock = Some(lease);
         self.storage_error = None;
         self.cfg = next;
+        self.next_speaker = None;
         self.config_dirty = None;
         self.save_failed = false;
         self.cache.clear();

@@ -10,6 +10,8 @@ VoxTrack processes speech, camera frames and participant matches on the computer
 - Enrollment requires explicit confirmation, a selected visible face and four consistent samples. Up to 24 samples can be stored in a profile. Failed recognition leaves a temporary label. A visual match can be wrong. Treat the results as editing suggestions and never as an authentication signal.
 - Final lines are saved automatically. Audio retention is off by default. When enabled, it writes unencrypted 16 kHz mono PCM to a WAV from the start of the session, including pauses. The setting is independent of transcript storage. An interrupted application can leave partial files and an unfinished session.
 
+**One speaker** keeps the pending name in memory until you start a recording, clear it, change storage locations or quit. The name becomes part of the saved transcript and exports. It creates no enrollment, face template or persistent link to a profile. Selecting this mode leaves camera and recognition settings unchanged. For microphone-only use, choose **Audio only**.
+
 ## Where the files live
 
 The default Windows folder is `%LOCALAPPDATA%\VoxTrack\data`. On Linux the default is `$XDG_DATA_HOME/voxtrack` or `~/.local/share/voxtrack`. **Settings → Storage → Local storage** changes the active folder for data and models. Existing files are left in the original folder. The settings file stays at the default location so the app can find the chosen directory next time.

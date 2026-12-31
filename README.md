@@ -12,6 +12,8 @@ VoxTrack is a native Rust desktop app for local German and English transcription
 4. Click a face to give its current track a label. For future sessions, confirm the participant’s consent, collect four samples and enable **Recognize saved participants**. You can also leave everyone unnamed.
 5. Stop and wait for the last lines to save. Review the speaker labels and text in **History**. Export TXT, Markdown, JSON, CSV, SRT or WebVTT.
 
+For solo recording, select [**One speaker**](docs/setup.md#label-a-single-speaker) before starting. To fix a saved transcript, click the [**Unknown** count](docs/setup.md#fix-unknown-lines) and confirm a label for those lines.
+
 [Studio controls and shortcuts](docs/setup.md#studio-controls) · [Setup and model management](docs/setup.md) · [Data and privacy](docs/privacy.md) · [Troubleshooting](docs/troubleshooting.md)
 
 ## How it works

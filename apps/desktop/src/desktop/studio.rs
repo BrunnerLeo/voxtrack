@@ -368,35 +368,6 @@ impl Desktop {
         hline(ui, foot, foot.top(), p.line);
         let y = foot.center().y;
         let faces = self.monitor.faces.len();
-        let names = self
-            .monitor
-            .faces
-            .iter()
-            .filter(|f| f.probability >= SPEAKING && !f.uncertain)
-            .map(|f| f.name.as_str())
-            .collect::<Vec<_>>();
-        let has_speaker = live && !names.is_empty();
-        let label = if has_speaker {
-            names.join(" + ")
-        } else if live && self.monitor.voice {
-            "Unknown speaker".into()
-        } else if live {
-            "Listening…".into()
-        } else if preview {
-            "Camera preview".into()
-        } else if self.cfg.recognize {
-            "Recognition on".into()
-        } else {
-            "Recognition off".into()
-        };
-        let fg = if has_speaker { p.mint } else { p.dim };
-        icon(
-            ui,
-            pos2(r.left() + 9., y),
-            if live { ic::WAVEFORM } else { ic::USER_FOCUS },
-            18.,
-            fg,
-        );
         let button_label = if active {
             format!("{faces} {}", if faces == 1 { "face" } else { "faces" })
         } else {
@@ -404,17 +375,116 @@ impl Desktop {
         };
         let width = if active { 96. } else { 119. };
         let b = rect(r.right() + 6. - width, y - 16., width, 32.);
-        single(
-            ui,
-            rect(r.left() + 26., y - 14., b.left() - r.left() - 30., 28.),
-            &label,
-            if has_speaker {
-                strong(14.)
+        let slot = rect(r.left() - 4., y - 16., b.left() - r.left(), 32.);
+        if !self.inputs_locked() {
+            if let Some(label) = &self.next_speaker {
+                let edit = rect(slot.left(), slot.top(), slot.width() - 30., slot.height());
+                let response = hit(ui, edit, "one-speaker");
+                ui.painter().rect_filled(
+                    edit,
+                    8,
+                    tint(
+                        p.mint,
+                        if response.hovered() || response.has_focus() {
+                            48
+                        } else {
+                            28
+                        },
+                    ),
+                );
+                icon(
+                    ui,
+                    edit.left_center() + vec2(16., 0.),
+                    ic::USER_FOCUS,
+                    17.,
+                    p.mint,
+                );
+                single(
+                    ui,
+                    at(edit, 30., 0., edit.width() - 37., edit.height()),
+                    &format!("Solo · {label}"),
+                    strong(13.),
+                    p.mint,
+                );
+                if response
+                    .on_hover_text(format!("One speaker for the next recording · {label}"))
+                    .clicked()
+                {
+                    self.dialog = Some(Dialog::Solo(label.clone()));
+                }
+                if glyph(
+                    ui,
+                    p,
+                    rect(edit.right() + 1., y - 14., 28., 28.),
+                    "clear-solo",
+                    ic::X,
+                    "Return to automatic speakers",
+                ) {
+                    self.next_speaker = None;
+                }
+            } else if button(
+                ui,
+                p,
+                rect(
+                    slot.left(),
+                    slot.top(),
+                    slot.width().min(138.),
+                    slot.height(),
+                ),
+                "one-speaker",
+                ic::USER_FOCUS,
+                "One speaker",
+                Kind::Subtle,
+            )
+            .on_hover_text("Use one name for every word in the next recording")
+            .clicked()
+            {
+                self.dialog = Some(Dialog::Solo(String::new()));
+            }
+        } else {
+            let solo = self.run.as_ref().and_then(Engine::single_speaker);
+            let names = self
+                .monitor
+                .faces
+                .iter()
+                .filter(|f| f.probability >= SPEAKING && !f.uncertain)
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>();
+            let label = if let Some(name) = solo {
+                format!("Solo · {name}")
+            } else if self.stopping {
+                "Finishing…".into()
+            } else if !live {
+                "Preparing…".into()
+            } else if !self.active_settings().use_camera {
+                "Audio only".into()
+            } else if !self.monitor.camera_ok {
+                "Waiting for camera".into()
+            } else if self.monitor.metrics.speaker == "Off" {
+                "Speaker detection off".into()
+            } else if !names.is_empty() {
+                names.join(" + ")
+            } else if !self.monitor.voice {
+                "Listening…".into()
+            } else if faces == 0 {
+                "No face in view".into()
             } else {
-                regular(13.)
-            },
-            fg,
-        );
+                "Checking speaker…".into()
+            };
+            let fg = if solo.is_some() || !names.is_empty() {
+                p.mint
+            } else {
+                p.dim
+            };
+            icon(ui, pos2(r.left() + 9., y), ic::WAVEFORM, 18., fg);
+            single(
+                ui,
+                rect(r.left() + 26., y - 14., b.left() - r.left() - 30., 28.),
+                &label,
+                strong(13.),
+                fg,
+            );
+        }
         if button(
             ui,
             p,
@@ -479,10 +549,10 @@ impl Desktop {
                         pos2(row.left() + 17., row.center().y),
                         14.,
                         &face.name,
-                        fg,
+                        p.voice(lane(Some(face.track),face.profile)),
                     );
                     let label = if self.recording() && face.scored_at.is_some() {
-                        format!("{:.0}%", 100. * face.probability)
+                        format!("Speech {:.0}%", 100. * face.probability)
                     } else if face.uncertain {
                         "Uncertain".into()
                     } else if face.profile.is_some() {
@@ -496,7 +566,7 @@ impl Desktop {
                         at(row, 41., 0., row.width() - width - 51., row.height()),
                         &face.name,
                         strong(13.5),
-                        p.fg,
+                        p.voice(lane(Some(face.track),face.profile)),
                     );
                     text(
                         ui,
@@ -513,7 +583,7 @@ impl Desktop {
                         p.muted,
                     );
                     if hit
-                        .on_hover_text("Name this face or correct a match")
+                        .on_hover_text("Speech measures speaking activity. Click to name this face or correct a match.")
                         .clicked()
                     {
                         action = Some(face.track);

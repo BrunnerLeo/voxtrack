@@ -26,6 +26,17 @@ both speech and vision without changing your saved settings.
    preserves your data. Use the app to delete transcripts, WAV files, models
    and enrolled profiles before uninstalling if you want to remove them.
 
+Speaker labels
+For one voice, choose One speaker under the microphone before recording.
+Enter a name and confirm. All words in that recording use this label.
+The next recording returns to automatic speakers. For microphone-only use,
+choose Camera > Audio only. A speaker label does not change camera settings.
+
+To fix saved lines, close transcript search and click the Unknown count.
+Review the selection, enter a label and choose Apply to selection. Only use
+this for a group of lines spoken by the same person. You can also click
+one speaker label or select specific lines and choose Set speaker.
+
 Studio controls
 Choose a model, language, microphone or camera by clicking a menu row.
 Use the arrow keys to highlight an option, then press Enter. Esc cancels.
