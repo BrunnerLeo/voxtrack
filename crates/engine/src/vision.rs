@@ -20,8 +20,24 @@ pub(super) struct Models {
     pub encoder: Option<Encoder>,
     pub asd: Option<Classifier>,
 }
+// On the shared 860M, a long Vulkan dispatch can block a DirectML
+// detector beyond the tracker's gap limit. Keep the two face models on
+// the capture side independent of the speaker worker and speech GPU.
+fn face_backend(preference: common::Backend, vulkan_adapter: Option<&str>) -> common::Backend {
+    if preference == common::Backend::Auto && vulkan_adapter.is_some_and(common::is_radeon_860m) {
+        common::Backend::Cpu
+    } else {
+        preference
+    }
+}
+
 impl Models {
-    pub fn load(cfg: &Settings, record: bool, shared: &Shared) -> Result<Option<Self>> {
+    pub fn load(
+        cfg: &Settings,
+        record: bool,
+        shared: &Shared,
+        vulkan_adapter: Option<&str>,
+    ) -> Result<Option<Self>> {
         let lib = cfg.library();
         {
             let mut s = shared.monitor.write();
@@ -34,12 +50,13 @@ impl Models {
             return Ok(None);
         }
         let env = inference::environment()?;
-        let detector = Detector::load(&env, &lib.verified("yunet")?, cfg.vision)?;
+        let face_options = face_backend(cfg.vision, vulkan_adapter);
+        let detector = Detector::load(&env, &lib.verified("yunet")?, face_options)?;
         let mut encoder = None;
         if lib.present("sface") {
             match lib
                 .verified("sface")
-                .and_then(|path| Encoder::load(&env, &path, cfg.vision))
+                .and_then(|path| Encoder::load(&env, &path, face_options))
             {
                 Ok(m) => encoder = Some(m),
                 Err(e) => shared.warn(format!("SFace is unavailable. {e:#}")),
@@ -61,7 +78,10 @@ impl Models {
         }
         let mut s = shared.monitor.write();
         s.metrics.detector = detector.label().into();
-        s.metrics.vision_adapter = detector.adapter().map(str::to_owned);
+        s.metrics.vision_adapter = detector
+            .adapter()
+            .or_else(|| asd.as_ref().and_then(Classifier::adapter))
+            .map(str::to_owned);
         if let Some(m) = encoder.as_ref() {
             s.metrics.encoder = m.label().into();
         }
@@ -347,7 +367,9 @@ pub(super) fn track(
                 let mut s = shared.monitor.write();
                 s.metrics.detector_ms = start.elapsed().as_secs_f32() * 1000.;
                 s.metrics.detector = detector.label().into();
-                s.metrics.vision_adapter = detector.adapter().map(str::to_owned);
+                if detector.adapter().is_some() || s.metrics.speaker != "DirectML" {
+                    s.metrics.vision_adapter = detector.adapter().map(str::to_owned);
+                }
             }
             memory.retain(|_, m| at.saturating_sub(m.last) < 1600);
             if let Some(enc) = encoder.as_mut() {
@@ -719,6 +741,9 @@ pub(super) fn classify(
             }
         }
         s.metrics.speaker = classifier.label().into();
+        if s.metrics.detector == "CPU" {
+            s.metrics.vision_adapter = classifier.adapter().map(str::to_owned);
+        }
         if !s.mic_ok || !s.camera_ok {
             continue;
         }
@@ -743,6 +768,17 @@ pub(super) fn classify(
 mod tests {
     use super::*;
     use crate::Engine;
+    #[test]
+    fn only_automatic_vision_on_the_busy_target_device_splits_work() {
+        use common::Backend::{Accelerated, Auto, Cpu};
+        let target = Some("AMD Radeon(TM) 860M Graphics");
+        assert_eq!(face_backend(Auto, target), Cpu);
+        assert_eq!(face_backend(Auto, None), Auto);
+        assert_eq!(face_backend(Auto, Some("AMD Radeon 780M Graphics")), Auto);
+        assert_eq!(face_backend(Accelerated, target), Accelerated);
+        assert_eq!(face_backend(Cpu, target), Cpu);
+    }
+
     #[test]
     fn quiet_speech_gets_one_gain_with_peak_headroom() {
         let mut voice = [0.; FRAMES];

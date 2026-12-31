@@ -6,9 +6,9 @@ Use an AVX2-capable x64 computer with an OpenGL-capable display driver. The prim
 
 ### Run a Windows package
 
-- **Installer**. Open `VoxTrack-0.1.7-win-x64.msi`. The per-user installation goes under `%LOCALAPPDATA%\Programs\VoxTrack`. The Start menu includes normal and CPU-safe shortcuts.
+- **Installer**. Open `VoxTrack-0.1.8-win-x64.msi`. The per-user installation goes under `%LOCALAPPDATA%\Programs\VoxTrack`. The Start menu includes normal and CPU-safe shortcuts.
 - **Portable**. Extract the entire ZIP into an application folder you control. Run `VoxTrack.exe`. Keep `VoxTrack-Vulkan.exe` and the supplied DLLs next to it.
-- **Integrity**. This build is unsigned. Compare the SHA-256 of the package against a trusted copy of `SHA256SUMS.txt`. PowerShell can show the digest with `Get-FileHash -Algorithm SHA256 .\VoxTrack-0.1.7-win-x64.msi`. Follow your organization’s software installation policy.
+- **Integrity**. This build is unsigned. Compare the SHA-256 of the package against a trusted copy of `SHA256SUMS.txt`. PowerShell can show the digest with `Get-FileHash -Algorithm SHA256 .\VoxTrack-0.1.8-win-x64.msi`. Follow your organization’s software installation policy.
 - **Data**. Both editions use the current user’s data folder by default. Uninstalling the app leaves that data in place. See [privacy and storage](privacy.md).
 
 The repository contains source and build scripts. Generated packages live under `dist` on the build computer.
@@ -121,7 +121,9 @@ Run with the full bootstrap environment. The packaging script builds the Vulkan 
 Get-Content .\dist\SHA256SUMS.txt
 ```
 
-If free space is limited, supply `-FreshOutput -OutputDir C:\Builds\VoxTrack-0.1.7` with a new folder name. The script builds the portable files and both archives directly in that folder, then performs the same extraction and launch checks. It refuses to reuse an existing folder. Treat the output as incomplete until the command succeeds and `SHA256SUMS.txt` is present. The build directory still holds temporary test extractions.
+If free space is limited, supply `-FreshOutput -OutputDir C:\Builds\VoxTrack-0.1.8` with a new folder name. The script builds the portable files and both archives directly in that folder, then performs the same extraction and launch checks. It refuses to reuse an existing folder. Treat the output as incomplete until the command succeeds and `SHA256SUMS.txt` is present. The build directory still holds temporary test extractions.
+
+Add `-StreamZip` to avoid writing a second copy of the portable files during verification. The checker reads each ZIP entry and compares its path, length and SHA-256 with the portable folder. It rejects duplicate or unexpected entries and runs the portable checks on those matching files. The MSI still gets a separate administrative extraction and launch checks. Omit the switch to test a full physical ZIP extraction.
 
 To validate the actual extracted executables with real inference, first prepare the Small kit and the two inputs in the [test guide](../tests/README.md). Then pass `-VerifyKit $env:VOXTRACK_MODELS -VerifyFixtures $env:VOXTRACK_FIXTURES` to `scripts\package.ps1`. This adds an English pipeline replay from the ZIP and a German CPU-safe replay from the MSI. The optional check needs disk space for temporary model copies. It opens no live devices.
 

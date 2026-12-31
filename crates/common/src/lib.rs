@@ -129,18 +129,21 @@ pub enum Quality {
     Accurate,
 }
 
+/// Match the model token, independent of the driver display name.
+pub fn is_radeon_860m(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("radeon")
+        && lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|s| s == "860m")
+}
+
 /// Provider indices are independent. In particular, Vulkan can list a docked
 /// GPU before the integrated Radeon of the target ThinkPad.
 pub fn preferred_adapter(devices: &[String]) -> Option<usize> {
     devices
         .iter()
-        .position(|name| {
-            let lower = name.to_ascii_lowercase();
-            lower.contains("radeon")
-                && lower
-                    .split(|c: char| !c.is_ascii_alphanumeric())
-                    .any(|s| s == "860m")
-        })
+        .position(|name| is_radeon_860m(name))
         .or_else(|| (!devices.is_empty()).then_some(0))
 }
 
@@ -156,6 +159,10 @@ mod tests {
         assert_eq!(preferred_adapter(&adapters), Some(1));
         assert_eq!(preferred_adapter(&adapters[..1]), Some(0));
         assert_eq!(preferred_adapter(&[]), None);
+        assert!(is_radeon_860m("amd radeon 860M"));
+        assert!(!is_radeon_860m("Radeon 1860M"));
+        assert!(!is_radeon_860m("GeForce 860M"));
+        assert!(!is_radeon_860m("Radeon 860M2"));
     }
     #[test]
     fn sample_clock_does_not_accumulate_roundoff() {

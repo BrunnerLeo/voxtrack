@@ -16,6 +16,8 @@ For solo recording, select [**One speaker**](docs/setup.md#label-a-single-speake
 
 If the box stays but your name disappears, hover over the face to see [what to check](docs/troubleshooting.md#when-the-box-stays-but-a-name-disappears). The **Speech** percentage measures speaking activity.
 
+On a Radeon 860M, leave **Settings → Recognition → Vision backend** on **Automatic**. During Vulkan speech decoding, the CPU then checks faces and names while DirectML can still score speaking activity. See [the shared GPU measurements](benchmarks/README.md#face-tracking-during-vulkan-speech-in-018).
+
 If quiet speech loses its speaker label, check **Performance → Quiet voice adjustment**. VoxTrack can raise the level of quiet speech for the speaker model. The microphone, speech decoder and saved WAV keep the original signal. See the [quiet speech checks](benchmarks/README.md#quiet-speech-in-012).
 
 [Studio controls and shortcuts](docs/setup.md#studio-controls) · [Setup and model management](docs/setup.md) · [Data and privacy](docs/privacy.md) · [Troubleshooting](docs/troubleshooting.md)

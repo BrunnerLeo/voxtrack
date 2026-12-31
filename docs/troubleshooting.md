@@ -68,6 +68,8 @@ For a temporary correction, click the face and choose **Use name for this track*
 
 **Speech** on the preview is the estimated speaking activity. Even a clearly recognized face can be a silent listener. Check [why a line says Unknown](#why-a-line-says-unknown) before changing recognition settings. Lowering the face threshold can admit incorrect names.
 
+On a Radeon 860M with Vulkan speech, leave **Settings → Recognition → Vision backend** on **Automatic**. During recording, **Performance** should show CPU for detection and name checks. Speaking activity can still use DirectML. Preview can show different providers because it runs without speech decoding.
+
 **Performance → Name checks** shows how many comparisons ran sooner than the ordinary interval. **Matches kept** appears when a fresh check on a temporary crop supported the same participant during dim light or motion. Both counts refer to checks in the current run. They do not measure accuracy.
 
 ## Why a line says Unknown

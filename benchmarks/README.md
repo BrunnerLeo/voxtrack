@@ -2,6 +2,53 @@
 
 These local measurements describe the test machine and the specified inputs. Room acoustics, speaker visibility, input gain, thermal limits, drivers and concurrent work can change the results.
 
+## Face tracking during Vulkan speech in 0.1.8
+
+On the ThinkPad, a long speech operation on the Radeon 860M can delay a face check long enough for a track to expire. With **Automatic** vision and speech actually running on that GPU through Vulkan, VoxTrack now runs YuNet and SFace on the CPU. Light-ASD can still use DirectML. Preview has no speech decoder. Explicit vision choices and other graphics processors keep their previous behavior.
+
+We used the Windows Vulkan build with Whisper Small Q5, a temporary gallery and [licensed replay inputs](../tests/README.md#what-the-tests-check). A match in the preview identifies someone in view. Assigning a word also requires evidence that they spoke.
+
+### A saved name during changes in light
+
+In the [30-second recording](../tests/README.md#longer-recording-with-a-saved-name), the same ten-second excerpt played three times with brief reductions to 22% brightness. The run used fixed English, Higher accuracy, 12 Hz detection and 10 Hz speaker scoring. It sampled one unambiguous face at 718 distinct timestamps. The correct name appeared at 716 of them, including all 225 dim views. No continuously observed track went from named to unnamed. This measure excludes a missing box or a change of track.
+
+The saved transcript assigned 61 of 82 words to the profile and left 21 Unknown. The session reopened with the same rows. All 1,875 audio blocks and 750 video frames arrived. The run dropped no speech windows, skipped no video updates and took 1.51 seconds to finish saving after input ended.
+
+In the separate preview, the profile matched all 38 sampled dim views. Disabling recognition or the profile cleared the name for all 43 checks. It returned after re-enabling both. An earlier test during concurrent packaging stopped when the enrollment worker could not obtain a consistent view of the face. The figures above come from a fresh run without packaging.
+
+The [comparison on fixed detections](#face-name-continuity-in-017) reproduced all five results on CPU and DirectML, including two name losses during horizontal blur. Each backend again withheld a name on all 435 visible detections of a different person. Repeated inputs are useful for comparing builds but cannot predict a new user's recognition rate.
+
+### Short changes of speaker
+
+For the [shared GPU check](../tests/README.md#tracking-with-a-shared-graphics-processor), the enrolled speaker was on the left. The other speaker had about one second of speech in the scored intervals. The table counts distinct sampled face timestamps after warm-up. It excludes words near the handover.
+
+| Visible people | Enrolled face named | Names on other faces | Words on correct side, left / right | Words on wrong side | Withheld or unseen | Skipped video updates |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Two | 181 / 181 | 0 | 16 / 1 | 0 | 0 | 0 |
+| Three | 172 / 172 | 0 | 16 / 1 | 0 | 0 | 0 |
+
+In each scene the 16 scored words from the enrolled participant carried the saved name. Both speakers appeared active during their turns. With three faces, the silent third participant never lit up. YuNet and SFace used the CPU and Light-ASD used DirectML.
+
+A separate test froze the enrolled face and played unrelated speech at two volumes. None of the 40 words received the listener's name or track. In the full English and German turns, the app assigned 42 of 49 scored words to the correct side and withheld or missed seven. With both faces visibly speaking but only one audible, eight of 49 scored words went to the correct side and 41 were withheld or unseen. No scored words crossed sides. The live display highlighted both faces together on 24 of 512 polls in that conflicting case.
+
+When a separate process reopened the test gallery on later footage, it showed the name on 608 of 608 preview polls of the enrolled speaker and on none of 524 polls of a different speaker. These polls can repeat the same observation. The profile appeared on 23 of the returning participant's 24 saved words and on none of the other participant's 16 words.
+
+### Comparing vision settings
+
+We repeated the two scenes separately with three vision settings. Speech used Vulkan throughout. The test order was DirectML, CPU, Automatic, then the reverse. Each row covers four scenes. None of the runs transferred the name or assigned a scored word to the wrong side.
+
+| Vision choice | Detection and recognition | Speaking activity | Named / visible after warm-up | Scored words on correct side | Skipped video updates |
+| --- | --- | --- | ---: | ---: | ---: |
+| Automatic | CPU | DirectML | 701 / 701 | 68 / 68 | 0 |
+| CPU | CPU | CPU | 703 / 703 | 68 / 68 | 71 |
+| DirectML | DirectML | DirectML | 726 / 726 | 68 / 68 | 4 |
+
+The skip counter includes video frames and speaker checks superseded by newer work. The sampling loop can see a different number of distinct face timestamps on each run. These short trials showed fewer skips with Automatic. They do not establish an accuracy difference between settings or rule out missed turns under heavy load.
+
+### Desktop checks
+
+The full-size and compact profile checks averaged 105.5 and 110.2 frames per second respectively. These are redraw rates in the Windows test app during a scripted interaction, including setup and review. They do not measure camera frame rates. Each run checked participant controls, a one-recording label, reasons for Unknown and corrections to multiple lines. Separate checks at both sizes and in CPU-safe mode confirmed that menu choices persisted after restarting the app.
+
 ## Face name continuity in 0.1.7
 
 We ran the [recognition comparison](../tests/README.md#face-name-continuity) on CPU and again with DirectML for both YuNet and SFace. Both runs gave the same counts. These are visible detections carrying a name, measured on a ten-second return clip after enrollment on an earlier excerpt. Both methods used the same detector, tracker, four samples and 0.52 threshold. The reference reproduces the original 0.1.6 crop check, 450 ms interval and two-match confirmation.

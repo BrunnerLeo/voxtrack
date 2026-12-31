@@ -7,7 +7,8 @@ param(
     [Parameter(Mandatory)][string] $Installer,
     [string] $WorkDir = [IO.Path]::GetTempPath(),
     [string] $VerifyKit,
-    [string] $VerifyFixtures
+    [string] $VerifyFixtures,
+    [switch] $StreamZip
 )
 $ErrorActionPreference = 'Stop'
 if ([bool]$VerifyKit -ne [bool]$VerifyFixtures) { throw 'Supply both -VerifyKit and -VerifyFixtures, or neither.' }
@@ -19,7 +20,48 @@ $check = Join-Path $WorkDir ("check-" + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($check) | Out-Null
 $zipRoot = Join-Path $check 'portable'
 $msiRoot = Join-Path $check 'administrative image'
-[IO.Compression.ZipFile]::ExtractToDirectory($Zip,$zipRoot)
+# Verify one flat, versioned directory. Reject missing, extra, duplicate
+# and case-changed entries before starting any portable runtime checks.
+function Test-VoxTrackPortableArchive([string] $ArchivePath, [string] $SourceDir) {
+    $source = Get-Item -LiteralPath $SourceDir
+    $expected = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($file in Get-ChildItem -LiteralPath $source.FullName -Force) {
+        if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'The portable folder must contain only regular files.'
+        }
+        $expected.Add($source.Name + '/' + $file.Name, $file.FullName)
+    }
+    $archive = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
+    try {
+        if (!$expected.Count -or $archive.Entries.Count -ne $expected.Count) {
+            throw 'Unexpected ZIP entry count.'
+        }
+        foreach ($entry in $archive.Entries) {
+            $name = $entry.FullName
+            if (!$expected.ContainsKey($name)) { throw 'Unexpected or repeated ZIP entry.' }
+            $path = $expected[$name]
+            if ((Get-Item -LiteralPath $path).Length -ne $entry.Length) {
+                throw 'Unexpected ZIP entry length.'
+            }
+            $stream = $entry.Open()
+            try { $actual = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
+            finally { $stream.Dispose() }
+            if ($actual -cne (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash) {
+                throw 'ZIP content differs from the portable build.'
+            }
+            [void]$expected.Remove($name)
+        }
+        if ($expected.Count) { throw 'A file is missing from the ZIP.' }
+    } finally { $archive.Dispose() }
+}
+
+if ($StreamZip) {
+    Test-VoxTrackPortableArchive $Zip $Portable
+    [IO.Directory]::CreateDirectory($zipRoot) | Out-Null
+    Write-Host 'Verified the ZIP in memory. Running portable checks on matching source files.'
+} else {
+    [IO.Compression.ZipFile]::ExtractToDirectory($Zip,$zipRoot)
+}
 $msiLog = Join-Path $check 'extract.log'
 $msiArgs = '/a "{0}" /qn /norestart TARGETDIR="{1}" /l*v "{2}"' -f $Installer,$msiRoot,$msiLog
 $result = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $msiArgs -WindowStyle Hidden -Wait -PassThru
@@ -43,8 +85,10 @@ try {
     }
     Write-Host 'Verified fallback without the Vulkan companion.'
     foreach ($root in @($zipRoot,$msiRoot)) {
-        $app = @(Get-ChildItem -LiteralPath $root -File -Recurse -Filter 'VoxTrack.exe')
-        if ($app.Count -ne 1) { throw "Could not locate the app in $root" }
+        # Always keep runtime check reports outside the portable folder.
+        $runFrom = if ($StreamZip -and $root -eq $zipRoot) { $Portable } else { $root }
+        $app = @(Get-ChildItem -LiteralPath $runFrom -File -Recurse -Filter 'VoxTrack.exe')
+        if ($app.Count -ne 1) { throw "Could not locate the app in $runFrom" }
         $folder = $app[0].DirectoryName
         foreach ($f in $original) {
             $expected = (Get-FileHash -LiteralPath $f.FullName).Hash
@@ -54,7 +98,7 @@ try {
         foreach ($mode in @('normal','cpu')) {
             $dest = Join-Path $root "$mode.json"
             $arguments = '--self-check "{0}"' -f $dest
-            # Exercise each provider once on the extracted release executables.
+            # Exercise each provider once using the verified release executables.
             $pipeline = $VerifyKit -and (($root -eq $zipRoot -and $mode -eq 'normal') -or ($root -eq $msiRoot -and $mode -eq 'cpu'))
             if ($pipeline) {
                 $stem = Join-Path $VerifyFixtures $(if ($mode -eq 'normal') { 'en' } else { 'de' })
@@ -79,7 +123,7 @@ try {
                 }
                 Write-Host "Replayed $($p.words) words with $($p.speech_backend) and $($p.active_speaker_backend). Saved $($p.saved_segments) segments."
             }
-            Write-Host "Verified $mode ($($d.onnx_backend)) from $root"
+            Write-Host "Verified $mode ($($d.onnx_backend)) from $runFrom"
         }
     }
 } finally { $env:ORT_DYLIB_PATH = $savedRuntime }

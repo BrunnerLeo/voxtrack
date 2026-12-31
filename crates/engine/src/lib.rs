@@ -493,7 +493,18 @@ fn supervise(
     }
     let vision = if cfg.use_camera {
         shared.monitor.write().message = "Preparing camera and vision".into();
-        match vision::Models::load(cfg, record && shared.single_speaker.is_none(), shared) {
+        // Use the device actually opened by the decoder, including any
+        // fallback during loading. Preview alone has no competing decoder.
+        let vulkan_adapter = model
+            .as_ref()
+            .filter(|m| m.model.backend() == common::Backend::Accelerated)
+            .and_then(|m| m.model.adapter());
+        match vision::Models::load(
+            cfg,
+            record && shared.single_speaker.is_none(),
+            shared,
+            vulkan_adapter,
+        ) {
             Ok(m) => m,
             Err(e) => {
                 shared.warn(format!("Preview only. Vision unavailable. {e:#}"));

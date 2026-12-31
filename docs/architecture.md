@@ -49,6 +49,8 @@ CPAL supplies callback and capture timestamps. Sample position advances the audi
 
 [Whisper](../crates/transcription/src/lib.rs) uses one state per active model and worker. The desktop can reuse a warm model across recordings with the same path and provider preference. The manager verifies the catalog hash before use. Selected speech and vision devices are independent. The Radeon 860M is preferred in both lists if present. Vulkan IDs and DirectML DXGI IDs need not match. The [ONNX layer](../crates/inference/src/lib.rs) shares one process environment and gives each model a session. A returned accelerator error can reopen the model on CPU and retry the input. A native driver crash can still terminate a process.
 
+When the opened speech model reports Vulkan on a Radeon 860M and **Vision backend** is **Automatic**, YuNet and SFace run on CPU. This lets tracking and name checks continue during long speech dispatches. Light-ASD can still use DirectML on its own worker. Preview alone has no competing speech decoder. Other GPUs, CPU speech and explicit vision settings retain their existing selection rules. The split uses the adapter reported after loading, so a failed attempt to initialize Vulkan does not trigger it. Performance shows the three active providers separately.
+
 [Windowing](../crates/transcription/src/window.rs) uses detected speech, a short preroll and a pause deadline. After a detected pause the next turn restarts the shorter first deadline. Only continuous speech keeps overlap and uses the longer window limit. These limits apply before model compute, scheduling and storage delays.
 
 | Mode | First window per turn | Continuing speech | Overlap | Partial cadence | Pause |

@@ -349,6 +349,10 @@ fn live_name_survives_dim_bursts_but_clears_on_opt_out() -> Result<()> {
         step == 3 && opted_out >= 8 && returned >= 8,
         "Opt-out or subsequent reacquisition failed"
     );
+    if let Some(value) = env::var_os("VOXTRACK_TEST_RETURN_REPEATS") {
+        let repeats: u32 = value.to_str().context("Specify a repeat count")?.parse()?;
+        saved_return::measure(&lab, &stem, id, repeats)?;
+    }
     let after = identity_store::Store::open(&lab.cfg.storage)?.list()?;
     ensure!(
         after.len() == 1 && after[0].samples.len() == gallery[0].samples.len(),
@@ -356,6 +360,8 @@ fn live_name_survives_dim_bursts_but_clears_on_opt_out() -> Result<()> {
     );
     Ok(())
 }
+
+mod saved_return;
 
 /// A second process gets only the closed, protected test database. It cannot
 /// see the parent's in-memory embeddings or cached model sessions.
@@ -722,6 +728,110 @@ impl Seen {
         }
     }
 }
+/// Keep name continuity separate from the decision to assign audible words.
+/// Enrollment and the two or three visible tiles all use licensed fixtures.
+#[test]
+#[ignore = "licensed composites, opt-in recognition and the selected local models"]
+fn saved_name_and_short_turns_with_a_shared_gpu() -> Result<()> {
+    let mut lab = Lab::new()?;
+    lab.cfg.vision = match env::var("VOXTRACK_TEST_FACE_BACKEND").as_deref() {
+        Err(_) | Ok("auto") => Backend::Auto,
+        Ok("cpu") => Backend::Cpu,
+        Ok("directml") => Backend::Accelerated,
+        _ => anyhow::bail!("Select auto, cpu or directml for VOXTRACK_TEST_FACE_BACKEND"),
+    };
+    lab.cfg.detection_hz = 12;
+    lab.cfg.speaker_hz = 10;
+    let id = lab.enroll(None)?;
+    lab.cfg.recognize = true;
+    for (scene, columns) in [(Scene::Alternating, 2), (Scene::Three, 3)] {
+        let stem = assemble(&lab, scene)?;
+        let mut seen = Seen::default();
+        let mut last = None;
+        let mut named = 0;
+        let mut visible = 0;
+        let mut false_names = 0;
+        let mut metrics = engine::Metrics::default();
+        let rows = lab.session(&stem, |s| {
+            seen.add(s, scene, columns);
+            if s.metrics.camera_frames >= metrics.camera_frames {
+                metrics.clone_from(&s.metrics);
+            }
+            if !(1350..10_000).contains(&s.elapsed) {
+                return;
+            }
+            for f in &s.faces {
+                let left = f.rect.center()[0] * (columns as f32) < WIDTH as f32;
+                if f.profile.is_some() && (!left || f.profile != Some(id)) {
+                    false_names += 1;
+                }
+                if left && last != Some(f.at) {
+                    visible += 1;
+                    named += usize::from(f.profile == Some(id));
+                    last = Some(f.at);
+                }
+            }
+        })?;
+        let mut correct = [0; 2];
+        let mut labeled = 0;
+        let mut wrong = 0;
+        let mut withheld = 0;
+        for row in &rows {
+            for word in &row.words {
+                let at = word.start + (word.end - word.start) / 2;
+                let Some(side) = scene.stable_side(at) else {
+                    continue;
+                };
+                if let Some(profile) = row.speaker.profile {
+                    ensure!(
+                        profile == id && side == 0,
+                        "A saved name crossed to the other speaker"
+                    );
+                    labeled += 1;
+                }
+                let Some(track) = row.speaker.track.and_then(|t| seen.tracks.get(&t)) else {
+                    withheld += 1;
+                    continue;
+                };
+                if track[side] > 0 && track[side] == track.iter().sum::<usize>() {
+                    correct[side] += 1;
+                } else {
+                    wrong += 1;
+                }
+            }
+        }
+        println!(
+            "{scene:?} detector={} encoder={} speaker={} available={named}/{visible} other={false_names} saved={correct:?} named_words={labeled} wrong_words={wrong} withheld={withheld} active={:?} skipped={}",
+            metrics.detector, metrics.encoder, metrics.speaker, seen.active, metrics.dropped_video
+        );
+        if lab.cfg.vision == Backend::Auto
+            && metrics.engine == "Vulkan"
+            && metrics
+                .speech_adapter
+                .as_deref()
+                .is_some_and(common::is_radeon_860m)
+        {
+            ensure!(
+                metrics.detector == "CPU" && metrics.encoder == "CPU",
+                "Wrong face backends on the shared device"
+            );
+        }
+        ensure!(
+            visible >= 20 && named * 2 > visible && false_names == 0,
+            "Lost or incorrect saved name"
+        );
+        ensure!(
+            labeled > 0 && wrong == 0 && correct.iter().all(|n| *n > 0),
+            "Check the saved speaker change"
+        );
+        ensure!(
+            seen.active[0] > 0 && seen.active[1] > 0 && seen.active[2] == 0,
+            "Check the live speaker change"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "licensed composites, real detection, AV and ASR"]
 fn two_alternating_three_visible_and_simultaneous() -> Result<()> {

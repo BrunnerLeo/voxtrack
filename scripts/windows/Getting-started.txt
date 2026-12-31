@@ -67,3 +67,8 @@ closer points to a problem with the image. For repeated No match, check
 Participants, then click the face to add samples with renewed consent.
 Speech % measures speaking activity. Automatic transcript labels also
 need evidence that the visible participant was speaking.
+
+When Vulkan speech runs on the Radeon 860M, Automatic vision uses the
+CPU for face detection and name checks. Speaker activity can still use
+DirectML. Performance shows which devices are in use. Your selection in
+Settings > Recognition > Vision backend takes priority.

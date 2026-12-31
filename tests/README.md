@@ -48,6 +48,33 @@ Use a dedicated fixture directory. The script checks source hashes, then regener
 - The QA build injects egui events into its own window, imports a selected kit from disk and transitions from preview to recording. It exercises temporary naming, the performance dialog, autosave, history, selection, editing, search and export options. The script prints the location of local screenshots, model copies, test database and `result.json`. Keep this folder private and discard it after inspection. Use `-StaticOnly` for setup pages without model files. `-Cpu` runs a CPU build with a longer replay so that speech can finalize before face interaction. `-Profiles` adds the participant manager workflow using the same licensed video in an isolated directory. The test drives the consent controls with a fixture name, checks that changing this name clears consent, enrolls four samples, renames, disables and re-enables recognition, recognizes the profile in a fresh preview, appends four new samples and verifies deletion. A successful profile test reports `gallery_verified` as true. The QA feature is excluded from distribution.
 - See [benchmarks](../benchmarks/README.md) for timings and two real-time endurance runs. Verify the [published measurements](../benchmarks/README.md#test-environment) locally with `pwsh -NoProfile -File .\benchmarks\check-report.ps1`. Capture hardware must only be exercised with permission. The optional device-check example requires an explicit consent flag and is not part of the automatic suite.
 
+### Longer recording with a saved name
+
+Optionally extend the dim-preview check into one continuous recording of the same prepared ten-second excerpt. The test reopens the temporary enrollment, uses fixed English and Higher accuracy at 12 Hz detection and 10 Hz speaker scoring, then checks the session after reopening it. It does not open capture devices or use the desktop gallery.
+
+```powershell
+$env:VOXTRACK_TEST_RETURN_REPEATS = '3'
+cargo test --frozen --release -p engine --features vulkan --test scenes -- live_name_survives_dim_bursts_but_clears_on_opt_out --exact --ignored --nocapture --test-threads=1
+$env:VOXTRACK_TEST_RETURN_REPEATS = $null
+```
+
+Choose 1 to 720 passes. At 720 the recording lasts two hours. Allow extra time for setup, preview and speech finalization. With the variable absent, the original preview test stops after checking opt-out and re-enabling the profile.
+
+The [recorder check](saved_return.rs) counts distinct sampled face timestamps with exactly one unambiguous face. It reports names over visible observations and the dim subset separately. A loss is a transition from named to unnamed on the same continuously observed track. Losing the box or a change of track resets this comparison. The `assigned` fraction counts saved words carrying the test profile, while `visual` also includes anonymous tracks. Video skips include both frames and queued speaker checks superseded by newer work. Repeating one person tests continuity and stability. Use the other-person, silent-listener and competing-face cases to check incorrect matches.
+
+## Tracking with a shared graphics processor
+
+After preparing the fixtures and models above, run the focused recording check with the same build environment. The test enrolls the English fixture in a temporary gallery and plays two scenes with short speaker changes and two or three visible faces. No camera or microphone is opened.
+
+```powershell
+$env:VOXTRACK_TEST_FACE_BACKEND = 'auto'
+cargo test --frozen --release -p engine --features vulkan --test scenes -- saved_name_and_short_turns_with_a_shared_gpu --exact --ignored --nocapture --test-threads=1
+```
+
+On a Radeon 860M used by Vulkan speech, check for CPU detection and encoding. The speaker model can still run on DirectML. The command reports named appearances over distinct sampled face timestamps after warm-up, false names, saved words assigned to each speaker outside the handover intervals, withheld words, live highlights and skipped video work. Each scene requires the enrolled person to keep their name in more than half the observations, no transfer of the name, correct live activity and at least one saved word per speaker with no incorrect assignments. The second speaker is visible for only about one second of the scored turn. Report failures under load as well as successful runs.
+
+For a comparison, repeat with `directml` or `cpu` in the same variable. These settings request the chosen provider for all vision models in this test. Check the actual providers in the output, since fallback is possible. Clear the variable after testing.
+
 ## Face name continuity
 
 With the licensed fixtures and verified vision models above, run the direct comparison and the live preview control. They use no physical devices or personal profiles.

@@ -266,7 +266,7 @@ impl Desktop {
             details(
                 ui,
                 p,
-                "Speech · detection GPU",
+                "Speech · vision GPU",
                 m.speech_adapter.as_deref().unwrap_or_default(),
             );
         } else {
@@ -274,7 +274,7 @@ impl Desktop {
                 details(ui, p, "Speech GPU", adapter);
             }
             if let Some(adapter) = &m.vision_adapter {
-                details(ui, p, "Detection GPU", adapter);
+                details(ui, p, "Vision GPU", adapter);
             }
         }
         details(

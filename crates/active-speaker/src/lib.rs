@@ -166,6 +166,9 @@ impl Classifier {
             video: vec![0.; VIDEO],
         })
     }
+    pub fn adapter(&self) -> Option<&str> {
+        self.model.adapter()
+    }
     pub fn label(&self) -> &'static str {
         self.model.label()
     }
