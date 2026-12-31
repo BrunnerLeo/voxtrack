@@ -85,6 +85,7 @@ pub struct Timeline {
 #[derive(Default)]
 struct Votes {
     sum: f32,
+    peak: f32,
     positive: usize,
     seen: usize,
     identified: usize,
@@ -121,6 +122,59 @@ impl Timeline {
     }
     pub fn is_empty(&self) -> bool {
         self.observations.is_empty()
+    }
+
+    // A brief lead between active faces can come from a dip
+    // in the other track. Check the same pair over the nearby turn. Count
+    // each local sample twice and each nearby sample once. This can veto a
+    // label, never promote a different face or supply a name.
+    fn close_rival(
+        &self,
+        from: Ms,
+        to: Ms,
+        voiced: usize,
+        (lead, a): &(TrackId, Votes),
+        (rival, b): &(TrackId, Votes),
+    ) -> bool {
+        if a.seen != voiced || b.seen != voiced || b.peak < UNCERTAIN {
+            return false;
+        }
+        let mut last = None;
+        let mut extra = 0;
+        let mut lead_sum = 2. * a.sum;
+        let mut rival_sum = 2. * b.sum;
+        for (&time, obs) in self
+            .observations
+            .range(from.saturating_sub(EXTRA)..=to.saturating_add(EXTRA))
+        {
+            if !obs.complete {
+                return false;
+            }
+            if !obs.voice {
+                continue;
+            }
+            if last.is_some_and(|t| time - t > MAX_PAUSE) {
+                return false;
+            }
+            last = Some(time);
+            if (from..=to).contains(&time) {
+                continue;
+            }
+            let score = |track: &TrackId| {
+                obs.faces
+                    .iter()
+                    .find(|f| f.track == *track && !f.ambiguous && f.probability.is_finite())
+                    .map(|f| f.probability.clamp(0., 1.))
+            };
+            let (Some(winner_score), Some(rival_score)) = (score(lead), score(rival)) else {
+                return false;
+            };
+            extra += 1;
+            lead_sum += winner_score;
+            rival_sum += rival_score;
+        }
+        let weight = (2 * voiced + extra) as f32;
+        extra >= 5 && rival_sum >= UNCERTAIN * weight && lead_sum - rival_sum < MARGIN * weight
     }
 
     fn surrounding_speech(&self, from: Ms, to: Ms, track: TrackId, local: &Votes) -> Option<f32> {
@@ -209,6 +263,7 @@ impl Timeline {
                 }
                 let v = votes.entry(face.track).or_default();
                 v.sum += face.probability.clamp(0., 1.);
+                v.peak = v.peak.max(face.probability);
                 v.seen += 1;
                 if face.probability >= SPEAKING {
                     v.positive += 1;
@@ -254,6 +309,14 @@ impl Timeline {
             return Speaker::unassigned(UnassignedReason::CompetingSignals);
         }
         let confidence = if best >= SPEAKING && v.positive * 2 >= voiced {
+            if sorted
+                .iter()
+                .skip(1)
+                .any(|other| self.close_rival(from, to, voiced, &sorted[0], other))
+            {
+                counts.competing += 1;
+                return Speaker::unassigned(UnassignedReason::CompetingSignals);
+            }
             best
         } else if v.seen == voiced
             && v.positive > 0

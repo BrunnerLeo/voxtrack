@@ -6,7 +6,8 @@ param(
     [string] $FFmpeg = 'ffmpeg.exe',
     [switch] $Download,
     [switch] $Meeting,
-    [switch] $TestCompetition
+    [switch] $TestCompetition,
+    [switch] $StressCompetition
 )
 $ErrorActionPreference = 'Stop'
 $Folder = [IO.Path]::GetFullPath($Folder)
@@ -60,7 +61,7 @@ if ($Meeting) {
 
 Write-Host "Use VOXTRACK_FIXTURES=$Folder for replay tests."
 
-if ($TestCompetition) {
+if ($TestCompetition -or $StressCompetition) {
     if (-not $env:VOXTRACK_MODELS) { throw 'Set VOXTRACK_MODELS before running the extra controls.' }
     $previous = $env:VOXTRACK_FIXTURES
     $work = Join-Path ([IO.Path]::GetTempPath()) ('VoxTrack-controls-' + [guid]::NewGuid().ToString('N'))
@@ -69,20 +70,45 @@ if ($TestCompetition) {
     try {
         $env:VOXTRACK_FIXTURES = $work
         Copy-Item -LiteralPath (Join-Path $Folder 'astronaut.png') -Destination $work
-        # The slots are named en and de for compatibility with the replay test.
-        # The middle case uses two different excerpts of the English speaker.
+        # Keep the two slot names for the replay harness. Each row gives
+        # left source, offset in seconds, right source and offset in seconds.
         $cases = @(
-            @{ Left = 20; Right = 4; Source = 'de' },
-            @{ Left = 36; Right = 75; Source = 'en' },
-            @{ Left = 125; Right = 9; Source = 'de' }
+            @('en', 20, 'de', 4),
+            @('en', 36, 'en', 75),
+            @('en', 125, 'de', 9)
         )
-        foreach ($case in $cases) {
-            Write-Host "Left en $($case.Left) s, right $($case.Source) $($case.Right) s"
-            ConvertTo-VoxFixture 'en' $case.Left (Join-Path $work 'en')
-            ConvertTo-VoxFixture $case.Source $case.Right (Join-Path $work 'de')
-            & cargo.exe test --frozen --release -p engine --features vulkan --test scenes -- only_the_soundtrack --ignored --nocapture --test-threads=1
-            if ($LASTEXITCODE -ne 0) { throw 'Moving distractor control failed.' }
+        if ($StressCompetition) {
+            # Same inputs and order as the two reported comparison groups.
+            # The repeated pairs check variation on identical excerpts.
+            $cases = @(
+                @('en', 9, 'en', 75), @('en', 125, 'en', 36),
+                @('en', 36, 'en', 75), @('en', 9, 'de', 9),
+                @('en', 20, 'de', 4), @('en', 125, 'de', 9),
+                @('en', 75, 'en', 125), @('en', 20, 'en', 125),
+                @('de', 4, 'en', 125), @('de', 9, 'en', 20),
+                @('en', 9, 'en', 75), @('en', 125, 'en', 36),
+                @('en', 36, 'en', 75),
+                # Six additional pairings.
+                @('en', 9, 'en', 36), @('en', 125, 'en', 20),
+                @('en', 36, 'de', 4), @('en', 20, 'en', 75),
+                @('de', 9, 'en', 36), @('en', 75, 'de', 4)
+            )
         }
+        $failed = @()
+        $index = 0
+        foreach ($case in $cases) {
+            $index++
+            $left, $leftAt, $right, $rightAt = $case
+            Write-Host "Case $index of $($cases.Count) · left $left $leftAt s, right $right $rightAt s"
+            ConvertTo-VoxFixture $left $leftAt (Join-Path $work 'en')
+            ConvertTo-VoxFixture $right $rightAt (Join-Path $work 'de')
+            & cargo.exe test --frozen --release -p engine --features vulkan --test scenes -- only_the_soundtrack --ignored --nocapture --test-threads=1
+            if ($LASTEXITCODE -ne 0) {
+                if (-not $StressCompetition) { throw 'Moving distractor control failed.' }
+                $failed += $index
+            }
+        }
+        if ($failed.Count) { throw "Moving distractor checks failed in cases $($failed -join ', ')." }
     } finally {
         Pop-Location
         $env:VOXTRACK_FIXTURES = $previous

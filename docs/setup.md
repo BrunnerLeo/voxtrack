@@ -6,9 +6,9 @@ Use an AVX2-capable x64 computer with an OpenGL-capable display driver. The prim
 
 ### Run a Windows package
 
-- **Installer**. Open `VoxTrack-0.1.2-win-x64.msi`. The per-user installation goes under `%LOCALAPPDATA%\Programs\VoxTrack`. The Start menu includes normal and CPU-safe shortcuts.
+- **Installer**. Open `VoxTrack-0.1.3-win-x64.msi`. The per-user installation goes under `%LOCALAPPDATA%\Programs\VoxTrack`. The Start menu includes normal and CPU-safe shortcuts.
 - **Portable**. Extract the entire ZIP into an application folder you control. Run `VoxTrack.exe`. Keep `VoxTrack-Vulkan.exe` and the supplied DLLs next to it.
-- **Integrity**. This build is unsigned. Compare the SHA-256 of the package against a trusted copy of `SHA256SUMS.txt`. PowerShell can show the digest with `Get-FileHash -Algorithm SHA256 .\VoxTrack-0.1.2-win-x64.msi`. Follow your organization’s software installation policy.
+- **Integrity**. This build is unsigned. Compare the SHA-256 of the package against a trusted copy of `SHA256SUMS.txt`. PowerShell can show the digest with `Get-FileHash -Algorithm SHA256 .\VoxTrack-0.1.3-win-x64.msi`. Follow your organization’s software installation policy.
 - **Data**. Both editions use the current user’s data folder by default. Uninstalling the app leaves that data in place. See [privacy and storage](privacy.md).
 
 The repository contains source and build scripts. Generated packages live under `dist` on the build computer.

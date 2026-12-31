@@ -2,6 +2,31 @@
 
 These local measurements describe the test machine and the specified inputs. Room acoustics, speaker visibility, input gain, thermal limits, drivers and concurrent work can change the results.
 
+## Competing faces in 0.1.3
+
+If two visible faces look like they are talking, a short dip in one score can give the other face a misleading lead. We checked a stricter [speaker decision](../docs/architecture.md) on two moving videos played side by side. Only one soundtrack was audible. The second turn used the same videos with the other soundtrack. Each replay lasted 21 seconds.
+
+### Comparing the same observations
+
+A diagnostic build collected the final speech and face scores in memory. We compared the previous rule and the new check at the original word timestamps on that same timeline. The earlier rule reproduced the number of correct and incorrect assignments saved in each replay. We also tried timing offsets during development. None of those altered timestamps count in this table.
+
+| Trials | Rule | Correct side | Wrong side | Unassigned or unseen |
+| --- | --- | ---: | ---: | ---: |
+| 13 development replays | Previous | 87 | 6 | 571 |
+| Same observations | With the check | 78 | 0 | 586 |
+| 6 additional pairings | Previous | 27 | 5 | 282 |
+| Same observations | With the check | 23 | 0 | 291 |
+
+The check withheld **11 incorrect and 13 correct assignments**. Of the 978 words scored outside the warmup and handover intervals, only 101 were assigned under the stricter rule. Most of the withheld correct labels came from showing two different excerpts of the same speaker side by side. With two different people, the previous rule assigned 52 words correctly and one incorrectly. The check kept 51 correct assignments and withheld the error.
+
+This comparison used the Vulkan-enabled build, Whisper Small Q5 in Balanced mode and automatic backend selection. All trials reused two licensed sources. Some pairs were repeated and adjacent words share evidence. These counts describe the selected material. They cannot establish an error rate for a new meeting. The change only affects saved speaker decisions and has no effect on a single visible face, the words decoded or the live highlights. [Replay instructions](../tests/README.md#extra-competing-mouth-controls) include the complete set of pairings.
+
+### Fresh 0.1.3 replays
+
+In the standard suite, 10 of 10 scenarios passed. During the longer English-to-German handover, 42 words went to the correct side, seven were withheld or unseen and none crossed sides. When both videos showed talking mouths and only one was audible, seven of 49 words were attributed. All seven went to the correct side. The quiet English recording assigned 34 of 35 words. The silent enrolled listener received zero of 40 words.
+
+The separate 19-case stress command **failed one live preview check**. It attributed 85 of 970 scored words, with zero wrong-side labels and 885 withheld or unseen. On case 1, the silent tile was highlighted alone on 33 of 538 polls, above the 5% limit. The second run of that pair recorded zero such polls. Across the 19 replays, the silent face was highlighted on 1,328 of 10,212 polls, including 1,193 with both faces highlighted. Polls are correlated. Different scheduling and decoder boundaries can change the number of scored words between runs.
+
 ## Quiet speech in 0.1.2
 
 In the first comparison, adjusting quiet speech for Light-ASD reduced **Unknown** assignments from 26 to 7 of 85 words. Reversing the order gave 29 and 5 respectively. Each test used the same three ten-second videos. Only the [speaker worker's audio buffer](../docs/architecture.md) changed. The voice gate, probability thresholds and recognition rules were unchanged.

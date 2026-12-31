@@ -169,6 +169,111 @@ fn a_marginal_lead_over_an_uncertain_face_cannot_name_a_speaker() {
     assert_eq!(t.attribute(2300, 2700).track, None);
 }
 
+// The token at 900 ms covers 800..=1200 after both timing margins.
+fn contested(mut edit: impl FnMut(&mut Observation)) -> Timeline {
+    let mut timeline = Timeline::default();
+    for at in (0..2000).step_by(40) {
+        let local = (800..=1200).contains(&at);
+        let mut obs = Observation {
+            at,
+            voice: true,
+            complete: true,
+            context: 7,
+            faces: vec![
+                Signal {
+                    track: 1,
+                    probability: if local { 0.9 } else { 0.67 },
+                    identity: Some(Identity {
+                        profile: Some(7),
+                        name: "Reader".into(),
+                        manual: false,
+                    }),
+                    ambiguous: false,
+                },
+                Signal {
+                    track: 2,
+                    probability: if local { 0.47 } else { 0.87 },
+                    identity: None,
+                    ambiguous: false,
+                },
+            ],
+        };
+        edit(&mut obs);
+        timeline.insert(obs);
+    }
+    timeline
+}
+
+#[test]
+fn a_brief_lead_between_competing_faces_cannot_supply_a_name() {
+    let mut counts = synchronization::AttributionStats::default();
+    let t = contested(|_| {});
+    let r = t.segments_counted(vec![token(900)], &mut counts);
+    assert_eq!(
+        r[0].speaker,
+        common::Speaker::unassigned(common::UnassignedReason::CompetingSignals)
+    );
+    assert_eq!(
+        (counts.competing, counts.visible, counts.total()),
+        (1, 0, 1)
+    );
+    let swapped = contested(|o| o.faces.reverse());
+    assert_eq!(swapped.attribute(880, 1120), r[0].speaker);
+}
+
+#[test]
+fn a_distant_or_different_face_cannot_veto_a_clear_word() {
+    for case in 0..7 {
+        let t = contested(|o| {
+            let local = (800..=1200).contains(&o.at);
+            match case {
+                0 if local => o.faces[1].probability = 0.12,
+                1 if !local => o.faces[1].track = 3,
+                2 if !local => o.faces[1].probability = 0.16,
+                3 if !local => {
+                    o.faces[0].probability = 0.96;
+                    o.faces[1].probability = 0.48;
+                }
+                4 if (520..800).contains(&o.at) || (1201..1480).contains(&o.at) => o.voice = false,
+                5 if !local => o.complete = false,
+                6 if !local => {
+                    o.voice = (720..=1280).contains(&o.at);
+                    o.faces[0].probability = 0.30;
+                    o.faces[1].probability = 0.98;
+                }
+                _ => {}
+            }
+        });
+        let result = t.attribute(880, 1120);
+        assert_eq!(
+            (result.profile, result.track),
+            (Some(7), Some(1)),
+            "case {case}"
+        );
+        assert_eq!(result.unassigned_reason, None);
+        assert!((result.confidence - 0.9).abs() < 0.001);
+    }
+}
+
+#[test]
+fn activity_from_two_different_rivals_is_never_pooled() {
+    let t = contested(|o| {
+        let local = (800..=1200).contains(&o.at);
+        let mut third = o.faces[1].clone();
+        third.track = 3;
+        if !local {
+            let right = o.at > 1200;
+            o.faces[0].probability = 0.92;
+            o.faces[1].probability = if right { 0.04 } else { 0.88 };
+            third.probability = if right { 0.88 } else { 0.04 };
+        }
+        o.faces.push(third);
+    });
+    let winner = t.attribute(880, 1120);
+    assert_eq!(winner.track, Some(1));
+    assert_eq!(winner.profile, Some(7));
+}
+
 // Weak speech between strong frames from the same uninterrupted track.
 fn dip(mut edit: impl FnMut(&mut Observation)) -> Timeline {
     let mut t = Timeline::default();
