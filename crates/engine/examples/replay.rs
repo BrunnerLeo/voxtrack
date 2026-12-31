@@ -66,6 +66,21 @@ fn main() -> Result<()> {
             .parse()
             .context("Set VOXTRACK_TEST_DETECTION_HZ to an integer")?;
     }
+    if let Some(hz) = std::env::var_os("VOXTRACK_TEST_SPEAKER_HZ") {
+        cfg.speaker_hz = hz
+            .to_str()
+            .context("Invalid test speaker rate")?
+            .parse()
+            .context("Set VOXTRACK_TEST_SPEAKER_HZ to an integer")?;
+    }
+    if let Some(lang) = std::env::var_os("VOXTRACK_TEST_LANGUAGE") {
+        cfg.language = match lang.to_str() {
+            Some("de") => common::Language::German,
+            Some("en") => common::Language::English,
+            Some("auto") => common::Language::Auto,
+            _ => anyhow::bail!("Choose auto, de or en for VOXTRACK_TEST_LANGUAGE"),
+        };
+    }
     cfg.validate()?;
     for (flag, value) in [
         ("--speech", std::env::var("VOXTRACK_TEST_SPEECH")),
@@ -238,6 +253,8 @@ fn main() -> Result<()> {
         "mean_queue_sample": depth_sum as f64 / depth_samples.max(1) as f64,
         "final_depth": m.depth,
         "merged_windows": m.merged_windows,
+        "requested_speaker_hz": cfg.speaker_hz,
+        "language": cfg.language,
         "model": cfg.model,
         "mode": mode,
         "repeats": repeats

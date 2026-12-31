@@ -78,6 +78,33 @@ For two hours of continuous real-time load, use `-Repeats 120`. Each minute must
 
 The runner requires observations on both sides, at least one correct label on each side, complete word accounting, complete capture and normal shutdown. Inspect all outcomes, including errors. A completed load test alone cannot establish attribution accuracy. Repeated inputs are correlated. Independent speakers, interruptions and listener movement would change the task.
 
+## Speaker checks with a fixed speech language
+
+The replay executable accepts **VOXTRACK_TEST_LANGUAGE** (`de`, `en`, or `auto`) and **VOXTRACK_TEST_SPEAKER_HZ** (an integer from 1 to 12) independently of face detection frequency. The defaults are automatic language detection and 5 Hz. These settings are isolated from the desktop and use the same validation for timing. The report includes the selected language and requested speaker frequency.
+
+To compare modes with the [licensed fixtures](#what-the-tests-check), set `VOXTRACK_MODELS` and `VOXTRACK_FIXTURES` as above and supply the verified Large V3 Turbo model. Use a fresh build shell.
+
+```powershell
+cargo build --frozen --release -p engine --example replay --features vulkan
+$program = Join-Path $env:CARGO_TARGET_DIR 'release\examples\replay.exe'
+$stem = Join-Path $env:VOXTRACK_FIXTURES 'de'
+$previousLanguage = $env:VOXTRACK_TEST_LANGUAGE
+$previousRate = $env:VOXTRACK_TEST_SPEAKER_HZ
+try {
+    $env:VOXTRACK_TEST_LANGUAGE = 'de'
+    $env:VOXTRACK_TEST_SPEAKER_HZ = '10'
+    foreach ($mode in 'accurate','balanced','balanced','accurate') {
+        & $program $stem large-v3-turbo 1 $mode
+        if ($LASTEXITCODE) { throw 'Replay failed' }
+    }
+} finally {
+    $env:VOXTRACK_TEST_LANGUAGE = $previousLanguage
+    $env:VOXTRACK_TEST_SPEAKER_HZ = $previousRate
+}
+```
+
+Compare first saved line, drain time, missing audio and word assignments. `contextual_words` is a subset of `visual_words`. Missing, competing and weak evidence add up to `unknown_words`. An assigned word can still have a temporary speaker label. Use the independent [speech accuracy controls](#speech-accuracy-controls) to measure text errors.
+
 ## Face detection rate comparison
 
 The `replay` example accepts `VOXTRACK_TEST_DETECTION_HZ` to exercise **Settings → Recognition → Face detection frequency**. It uses the engine's settings validation and reports `requested_detection_hz` alongside `mean_tracking_fps`. This variable affects the example only. It never writes application preferences. With the variable unset, the example uses the desktop default of 12 Hz.

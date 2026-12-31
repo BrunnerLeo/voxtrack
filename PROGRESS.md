@@ -341,3 +341,9 @@ See [Windows 0.1.0 verification](#windows-010-verification) for the latest resul
 - One speaker applies to the next recording only. The Unknown button targets existing unassigned lines. When all other lines agree, it offers that label for confirmation. No changes are written before confirmation. Performance reports the original attribution counts and why words were withheld.
 - Formatting, Clippy and 116 release tests passed on CPU and Vulkan. Full and compact Windows replay flows verified selecting Unknown lines, editing, reloading, canceling a pending name, saving a solo session and confirming a suggestion. The final confirmation restored every saved word and timestamp. The full, compact and CPU-safe selector restart checks passed.
 - A manual name labels all speech in that recording, including interruptions. Automatic attribution still needs video evidence and can leave words unnamed. The package checks will run on the combined build.
+
+## Windows release checks · 31 December 2026
+
+- Built the unsigned 0.1.1 Windows ZIP and MSI from 1cecb82. All 13 manifest hashes matched. Checked the portable build, an administrative extraction of the installer and CPU fallback with no GPU companion. Real playback covered Vulkan with DirectML and CPU-only operation. No interactive upgrade was performed.
+- Added optional language and speaker scoring frequency controls to the isolated replay program. Four Large v3 Turbo runs on the German fixture each assigned 19 of 20 words, including one via nearby evidence. No audio or speech windows were dropped. Both modes missed the four-second target for the first saved line. See [measurements and limitations](benchmarks/README.md#german-delivery-time-with-large-v3-turbo).
+- Formatting and strict Clippy passed. CPU and Vulkan each passed 116 workspace tests with ten licensed scenarios run separately on Vulkan. Invalid language and out-of-range or malformed speaker frequencies were rejected.

@@ -15,6 +15,19 @@ The [licensed replays](../tests/README.md) below used Small Q5, Balanced mode, V
 
 For the minute replay, 14 words near boundaries were excluded from the side check. Of the 178 scored words, 137 were assigned correctly on the left and 22 on the right, 19 were withheld and none went to the wrong side. Both people were visible and the listener's tile was still. One short scripted example cannot establish a general error rate. A separate test enrolled a visible, stationary listener and paired that image with someone else's audio. Zero of the 20 words were assigned to the listener.
 
+### German delivery time with Large v3 Turbo
+
+The [fixed-language replay](../tests/README.md#speaker-checks-with-a-fixed-speech-language) used the same ten-second German fixture in each new process. Speech ran on the Radeon 860M with Vulkan. Detection and active speaker inference used DirectML. Requested rates were 12 Hz for face detection and 10 Hz for speaker scoring. Times start at capture, after model preparation. The last column counts time spent finishing the transcript after the input ended.
+
+| Run | Mode | First partial | First saved line | Tracking per second | System CPU | Drain |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Higher accuracy | 2.18 s | 11.27 s | 12.05 | 80% | 1.32 s |
+| 2 | Balanced | 1.85 s | 6.47 s | 9.48 | 97% | 0.62 s |
+| 3 | Balanced | 1.83 s | 5.93 s | 9.40 | 86% | 0.15 s |
+| 4 | Higher accuracy | 2.11 s | 10.12 s | 12.10 | 75% | 0.17 s |
+
+In all four runs 19 of 20 words were assigned to the visible track, including one using nearby evidence. One word had weak speech evidence. No audio or speech windows were dropped. The first saved line missed the four-second target in both modes. Balanced saved it earlier on this clip. The system was under varying load, including Windows packaging work, and two runs per mode cannot establish a typical latency. A count of assigned words says nothing about text errors. See [speech accuracy](#model-choice-on-the-development-sample) for a separate comparison.
+
 ## Original 0.1.0 measurements
 
 ## Results at a glance
