@@ -518,7 +518,7 @@ fn supervise(
     }
     let frames = ArrayQueue::new(1);
     let visual_jobs = ArrayQueue::new(1);
-    let (final_tx, final_rx) = crossbeam_channel::bounded(12);
+    let (final_tx, final_rx) = crossbeam_channel::bounded(source::FINAL_SLOTS);
     let partials = ArrayQueue::new(1);
     let result = thread::scope(|scope| -> Result<()> {
         let mut handles = vec![];

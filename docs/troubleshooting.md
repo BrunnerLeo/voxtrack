@@ -68,6 +68,8 @@ A manually cleared label and a session recorded before this feature have no reco
 
 ## Slow transcription
 
+VoxTrack keeps up to 64 final speech windows in memory and limits their allocated audio buffers to 16 MiB in total. Overlapping audio counts each time it is queued. A pause can produce a short window, so the queue depth does not translate to a fixed number of seconds. The oldest waiting speech takes priority when the queue fills. Stopping normally lets the decoder finish the accepted work. Sustained overload can still lose speech, and after a delay of more than three minutes the matching video evidence may have expired.
+
 **Transcript catching up** means speech is waiting for the decoder. Stop normally and let VoxTrack finish the queue. **Speech window lost** means some speech could not be processed. Review the saved lines for gaps. The **Performance** panel shows the current and peak queue, the number of overlapping jobs merged to catch up and separate counts for dropped audio, video and speech.
 
 1. Inspect **Performance**. The first partial and first final include the wait for speech after capture starts. Window lag runs from the last sample in a window to the worker’s update. Saved word lag includes waiting for context, inference and autosave. The p50 and p95 figures are upper bounds for the median and 95th percentile in 100 ms bins. They use the maximum for events over 30 s. The real-time factor compares the most recent decode with that window’s duration. Repeated partials and overlap add work.

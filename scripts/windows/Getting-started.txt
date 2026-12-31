@@ -21,6 +21,8 @@ both speech and vision without changing your saved settings.
    a line to edit its text. Review speaker labels before relying on them.
    Check audio in History flags possible gaps. Open the session to see counts.
    If a transcript falls behind, stop normally and let queued speech finish.
+   On CPU, use Tiny or Base if Large v3 Turbo cannot keep up. Open
+   Performance to check for lost speech windows before exporting.
 5. Export saves readable files outside the protected database. Select the local
    storage folder in Settings > Storage. Keep it outside cloud sync. Uninstall
    preserves your data. Use the app to delete transcripts, WAV files, models

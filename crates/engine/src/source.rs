@@ -134,10 +134,17 @@ pub(super) fn camera(
     Ok(())
 }
 
+// Short utterances used to exhaust twelve slots while most of the memory
+// budget was idle. Cap both the number of messages (including release markers)
+// and the actual allocated sample buffers waiting for the speech worker.
+pub(super) const FINAL_SLOTS: usize = 64;
+const FINAL_PCM_BYTES: usize = 16 * 1024 * 1024;
+
 // Owned by the DSP worker. Frames and CPAL events arrive synchronously, well
 // outside the capture callback. Flush the last utterance before a retry wait.
 struct SpeechQueue<'a> {
     windows: std::cell::RefCell<Windowing>,
+    allocations: std::cell::RefCell<std::collections::VecDeque<usize>>,
     shared: &'a Shared,
     tx: Sender<Window>,
     partials: &'a ArrayQueue<Window>,
@@ -155,11 +162,27 @@ impl SpeechQueue<'_> {
         self.windows.borrow_mut().flush(|win| self.enqueue(win));
     }
 
+    fn send_final(&self, win: Window) -> Result<(), TrySendError<Window>> {
+        // Only this worker sends finals. The receiver drains them in order,
+        // so the channel length tells us which suffix is still queued. A
+        // concurrent receive can only make this estimate conservative.
+        let mut sizes = self.allocations.borrow_mut();
+        let drained = sizes.len().saturating_sub(self.tx.len());
+        sizes.drain(..drained);
+        let bytes = win.data.capacity() * size_of::<f32>();
+        if bytes > FINAL_PCM_BYTES.saturating_sub(sizes.iter().sum()) {
+            return Err(TrySendError::Full(win));
+        }
+        self.tx.try_send(win)?;
+        sizes.push_back(bytes);
+        Ok(())
+    }
+
     fn enqueue(&self, win: Window) {
         let at = win.end();
         if win.finalised {
             self.partials.pop();
-            match self.tx.try_send(win) {
+            match self.send_final(win) {
                 Ok(()) => {}
                 Err(TrySendError::Full(_)) => {
                     self.shared.monitor.write().metrics.dropped_windows += 1;
@@ -220,6 +243,7 @@ pub(super) fn audio(
     partials: &ArrayQueue<Window>,
 ) -> Result<()> {
     let queue = SpeechQueue {
+        allocations: std::collections::VecDeque::with_capacity(FINAL_SLOTS + 1).into(),
         windows: Windowing::new(cfg.quality).into(),
         shared,
         tx,
@@ -294,6 +318,7 @@ mod tests {
         let shared = Shared::new(&Settings::default());
         let (tx, rx) = crossbeam_channel::bounded(2);
         let q = SpeechQueue {
+            allocations: Default::default(),
             windows: Windowing::new(Quality::Balanced).into(),
             shared: &shared,
             tx,
@@ -331,10 +356,96 @@ mod tests {
     }
 
     #[test]
+    fn three_minutes_of_separate_turns_survive_a_stalled_consumer() {
+        let shared = Shared::new(&Settings::default());
+        let (tx, rx) = crossbeam_channel::bounded(FINAL_SLOTS);
+        let q = SpeechQueue {
+            allocations: Default::default(),
+            windows: Windowing::new(Quality::Accurate).into(),
+            shared: &shared,
+            tx,
+            partials: &ArrayQueue::new(1),
+        };
+        // Feed 4.8 s of speech and 1.2 s of silence thirty times. Consume
+        // nothing until the producer has flushed its very last window.
+        for i in 0..11_250 {
+            let loud = i % 375 < 300;
+            let sample = if loud { 0.1 } else { 0. };
+            q.push(Frame {
+                at: i * FRAME_MS,
+                voice: if loud { 0.99 } else { 0. },
+                rms: sample,
+                samples: [sample; N],
+            });
+        }
+        q.flush();
+        assert_eq!(shared.monitor.read().metrics.dropped_windows, 0);
+        assert_eq!(rx.len(), 30);
+        for (i, w) in rx.try_iter().enumerate() {
+            let start = i as Ms * 6000;
+            assert!(w.finalised && w.start <= start && w.end() >= start + 4800);
+            assert!(w.end() <= start + 6000);
+        }
+    }
+
+    #[test]
+    fn short_finals_share_a_fixed_memory_budget_and_keep_fifo_order() {
+        let shared = Shared::new(&Settings::default());
+        let (tx, rx) = crossbeam_channel::bounded(FINAL_SLOTS);
+        let q = SpeechQueue {
+            allocations: Default::default(),
+            windows: Windowing::new(Quality::Fast).into(),
+            shared: &shared,
+            tx,
+            partials: &ArrayQueue::new(1),
+        };
+        let queue = |at, samples| {
+            q.enqueue(Window {
+                start: at,
+                finalised: true,
+                continues: false,
+                data: vec![0.; samples],
+            })
+        };
+        for time in 0..FINAL_SLOTS as Ms {
+            queue(time * 500, RATE / 2);
+        }
+        assert_eq!(rx.len(), FINAL_SLOTS);
+        assert_eq!(shared.monitor.read().metrics.dropped_windows, 0);
+        queue(32_000, 0);
+        assert_eq!(shared.monitor.read().metrics.dropped_windows, 1);
+        for time in 0..FINAL_SLOTS as Ms {
+            assert_eq!(rx.try_recv().unwrap().start, time * 500);
+        }
+        // One large allocated buffer and a zero-size release marker fit,
+        // but the next sample must wait for that allocation to leave.
+        let mut data = Vec::with_capacity(FINAL_PCM_BYTES / size_of::<f32>());
+        data.push(0.);
+        queue(34_000, 0);
+        q.enqueue(Window {
+            start: 35_000,
+            finalised: true,
+            continues: false,
+            data,
+        });
+        queue(36_000, 1);
+        assert_eq!(rx.len(), 2);
+        assert_eq!(shared.monitor.read().metrics.dropped_windows, 2);
+        assert!(rx.try_recv().unwrap().release());
+        queue(37_000, 1);
+        assert_eq!(shared.monitor.read().metrics.dropped_windows, 3);
+        assert_eq!(rx.try_recv().unwrap().start, 35_000);
+        queue(38_000, 1);
+        assert_eq!(rx.try_recv().unwrap().start, 38_000);
+        assert!(rx.is_empty());
+    }
+
+    #[test]
     fn overload_preserves_earliest_finals_and_reports_loss() {
         let shared = Shared::new(&Settings::default());
         let (tx, rx) = crossbeam_channel::bounded(2);
         let q = SpeechQueue {
+            allocations: Default::default(),
             windows: Windowing::new(Quality::Fast).into(),
             shared: &shared,
             tx,
