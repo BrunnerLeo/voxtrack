@@ -328,3 +328,9 @@ See [Windows 0.1.0 verification](#windows-010-verification) for the latest resul
 
 - Count direct, contextual, off-camera and withheld words. Require an unambiguous continuous track and local evidence before checking adjacent speech. A name still requires local identity evidence. Add a real-model control for a recognized silent listener.
 - Formatting, Clippy with warnings denied, 109 Vulkan workspace tests and all nine opt-in licensed scenarios passed. The one-minute Small replay associated 171 of 192 words with visible tracks, eight via nearby evidence. There were no wrong-side words in the scored intervals. The listener control assigned zero of 20 words to the visible person. See [measurements and limitations](benchmarks/README.md#speaker-attribution-update-in-011).
+
+## One-speaker recordings · 31 December 2026
+
+- Added an engine entry point for an explicit recording label. It shares the normal word grouping, timing and autosave path. It skips active speaker inference, creates no profile and preserves camera preferences.
+- All ten opt-in licensed engine scenarios plus the label validation test passed on Vulkan. Two consecutive microphone-only replays in the same model cache verified the first label on disk, an empty gallery and no label on the following recording. Unit tests cover reserved names, timing, manual counts and automatic mode.
+- Automatic mode can still withhold a match. A manually labeled recording assigns interruptions to the chosen speaker too. The desktop controls and bulk review flow are being checked separately.

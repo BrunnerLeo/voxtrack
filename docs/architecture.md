@@ -82,6 +82,8 @@ For short, uncertain words, the same track must be visible throughout the voiced
 
 [SFace](../crates/face-recognition/src/lib.rs) aligns five landmarks and generates a normalized 128-value vector. Enrollment checks image quality, explicit consent and agreement between four samples. Optional matching compares the mean of the two best samples per enabled profile, requires a configurable threshold (initially 0.52), a margin of 0.07 and two consistent matches. Conflicting automatic claims for the same profile are withheld. A single manual assignment takes precedence. An overlapping model window cannot apply a name to earlier observations. A recognized track and a confidently attributed word are separate decisions.
 
+**One speaker** is a user correction supplied before capture. The desktop holds the pending label in memory. Preview cannot consume it. A recording takes the label into its own engine, skips Light-ASD and saves each decoded word under that label using the usual grouping and time limits. Each saved speaker has the correction flag and no profile or track identifier. The cache and settings never receive the label. This mode works with the microphone alone. If a camera is selected, the existing capture and face recognition preferences still apply.
+
 ## Storage and shutdown
 
 The desktop takes an exclusive file lock on its selected data folder. Tokio workers handle tasks such as device enumeration, model installation and loading history. History results are scoped to a request and session. The capture workers have dedicated OS threads. The transcript UI receives appended segments and the latest monitor snapshot. The application stores committed lines even when audio recording is off.

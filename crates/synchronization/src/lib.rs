@@ -19,6 +19,8 @@ const MAX_PAUSE: Ms = 5 * TICK;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AttributionStats {
+    /// Words explicitly labeled by the user for this recording.
+    pub manual: u64,
     pub visible: u64,
     /// Subset of visible words that required the extended window.
     pub contextual: u64,
@@ -32,7 +34,7 @@ impl AttributionStats {
         self.missing + self.competing + self.weak
     }
     pub fn total(self) -> u64 {
-        self.visible + self.off_camera + self.unknown()
+        self.manual + self.visible + self.off_camera + self.unknown()
     }
 }
 
@@ -293,14 +295,35 @@ impl Timeline {
         words: Vec<Word>,
         counts: &mut AttributionStats,
     ) -> Vec<Segment> {
-        let mut result: Vec<Segment> = Vec::new();
-        for word in words {
+        Self::group(words, |word| {
             let pad = 240u64.saturating_sub(word.end.saturating_sub(word.start)) / 2;
-            let speaker = self.resolve(
+            self.resolve(
                 word.start.saturating_sub(pad),
                 word.end.saturating_add(pad),
                 counts,
-            );
+            )
+        })
+    }
+
+    /// Apply an explicit transcript label without manufacturing a match.
+    pub fn labeled_segments(
+        words: Vec<Word>,
+        name: &str,
+        counts: &mut AttributionStats,
+    ) -> Vec<Segment> {
+        counts.manual += words.len() as u64;
+        Self::group(words, |_| Speaker {
+            name: name.to_owned(),
+            confidence: 1.,
+            corrected: true,
+            ..Speaker::default()
+        })
+    }
+
+    fn group(words: Vec<Word>, mut assign: impl FnMut(&Word) -> Speaker) -> Vec<Segment> {
+        let mut result: Vec<Segment> = Vec::new();
+        for word in words {
+            let speaker = assign(&word);
             if let Some(prev) = result.last_mut()
                 && prev.speaker.track == speaker.track
                 && prev.speaker.profile == speaker.profile

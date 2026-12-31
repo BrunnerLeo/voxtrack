@@ -140,8 +140,10 @@ impl Lab {
         );
         Ok(())
     }
-    fn session(&self, stem: &Path, mut observe: impl FnMut(&Monitor)) -> Result<Vec<Segment>> {
-        let mut e = self.start(stem, true)?;
+    fn session(&self, stem: &Path, observe: impl FnMut(&Monitor)) -> Result<Vec<Segment>> {
+        self.finish(self.start(stem, true)?, observe)
+    }
+    fn finish(&self, mut e: Engine, mut observe: impl FnMut(&Monitor)) -> Result<Vec<Segment>> {
         let begin = Instant::now();
         let mut last = None;
         while !e.is_done() {
@@ -176,6 +178,7 @@ impl Lab {
         };
         ensure!(
             labels.total() == words(|_| true)
+                && labels.manual == words(|r| r.speaker.corrected && r.speaker.track.is_none())
                 && labels.contextual <= labels.visible
                 && labels.visible == words(|r| r.speaker.track.is_some())
                 && labels.off_camera
@@ -666,6 +669,63 @@ fn two_alternating_three_visible_and_simultaneous() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+fn recording_label_rejects_empty_or_reserved_names() {
+    for input in [
+        "",
+        "  ",
+        " Unknown ",
+        "OFF-camera",
+        "Line\nbreak",
+        &"x".repeat(81),
+    ] {
+        assert!(Engine::recording_label(input).is_err());
+    }
+    assert!(Engine::recording_label("  Speaker A  ").is_ok_and(|s| s == "Speaker A"));
+}
+
+#[test]
+#[ignore = "licensed audio and an isolated session store"]
+fn one_speaker_is_scoped_to_one_audio_only_recording() -> Result<()> {
+    let mut lab = Lab::new()?;
+    lab.cfg.use_camera = false;
+    let stem = lab.fixtures.join("en");
+    let replay = Replay {
+        stem: stem.clone(),
+        width: WIDTH,
+        height: HEIGHT,
+        repeats: 1,
+    };
+    let label = "Narrator";
+    let engine = Engine::record_as(lab.cfg.clone(), Some(replay), lab.cache.clone(), label)?;
+    ensure!(engine.single_speaker() == Some(label));
+    let rows = lab.finish(engine, |_| {})?;
+    ensure!(
+        !rows.is_empty()
+            && rows.iter().all(|r| r.speaker.corrected
+                && r.speaker.name == label
+                && r.speaker.profile.is_none()
+                && r.speaker.track.is_none()),
+        "Failed to save the one-speaker label"
+    );
+    ensure!(
+        identity_store::Store::open(&lab.cfg.storage)?
+            .list()?
+            .is_empty()
+    );
+    let auto = lab.start(&stem, true)?;
+    ensure!(auto.single_speaker().is_none());
+    let rows = lab.finish(auto, |_| {})?;
+    ensure!(
+        !rows.is_empty()
+            && rows
+                .iter()
+                .all(|r| !r.speaker.corrected && r.speaker.name == "Unknown"),
+        "Manual label leaked into a later recording"
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "licensed speech, a frozen enrolled listener and an isolated gallery"]
 fn a_recognized_listener_does_not_inherit_an_off_camera_voice() -> Result<()> {

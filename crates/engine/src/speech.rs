@@ -164,10 +164,15 @@ pub(super) fn run(
         let now = clock.now();
         if window.finalised {
             last_final = window.end();
-            let segments = shared
-                .timeline
-                .read()
-                .segments_counted(words, &mut attribution);
+            let segments = match shared.single_speaker.as_deref() {
+                Some(name) => {
+                    synchronization::Timeline::labeled_segments(words, name, &mut attribution)
+                }
+                None => shared
+                    .timeline
+                    .read()
+                    .segments_counted(words, &mut attribution),
+            };
             if !segments.is_empty() {
                 store
                     .append(id, committed, &segments)

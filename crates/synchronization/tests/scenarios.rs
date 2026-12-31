@@ -276,6 +276,32 @@ fn context_cannot_override_a_rival_bad_view_or_turn_boundary() {
 }
 
 #[test]
+fn explicit_label_preserves_word_times_and_has_no_biometric_link() {
+    let words = vec![token(100), token(330), token(2300)];
+    let mut counts = synchronization::AttributionStats::default();
+    let rows = Timeline::labeled_segments(words.clone(), "Narrator", &mut counts);
+    assert_eq!(rows.len(), 2);
+    assert_eq!((rows[0].start, rows[0].end), (100, 530));
+    assert!(rows.iter().all(|r| r.speaker.name == "Narrator"
+        && r.speaker.corrected
+        && r.speaker.profile.is_none()
+        && r.speaker.track.is_none()));
+    assert!(rows.into_iter().flat_map(|r| r.words).eq(words));
+    assert_eq!(
+        (
+            counts.total(),
+            counts.manual,
+            counts.visible,
+            counts.unknown()
+        ),
+        (3, 3, 0, 0)
+    );
+    let automatic = Timeline::default().segments_counted(vec![token(3000)], &mut counts);
+    assert!(!automatic[0].speaker.corrected);
+    assert_eq!((counts.total(), counts.manual, counts.unknown()), (4, 3, 1));
+}
+
+#[test]
 fn assignment_counts_partition_words_without_counting_a_recovery_twice() {
     let mut t = Timeline::default();
     scene(&mut t, 1000, 1, &[0.9, 0.87]);

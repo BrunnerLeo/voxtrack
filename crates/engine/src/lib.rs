@@ -160,6 +160,7 @@ struct Shared {
     segments: RwLock<Vec<Segment>>,
     problems: ArrayQueue<String>,
     timeline: RwLock<Timeline>,
+    single_speaker: Option<String>,
     tape: Mutex<AudioTape>,
     identities: Mutex<Identities>,
     camera_count: AtomicU64,
@@ -179,6 +180,7 @@ impl Shared {
             segments: RwLock::new(vec![]),
             problems: ArrayQueue::new(16),
             timeline: RwLock::new(Timeline::default()),
+            single_speaker: None,
             tape: Mutex::new(AudioTape::default()),
             identities: Mutex::new(Identities {
                 recognize: cfg.recognize,
@@ -250,9 +252,54 @@ impl Engine {
         replay: Option<Replay>,
         cache: Cache,
     ) -> Result<Self> {
+        Self::launch(cfg, record, replay, cache, None)
+    }
+
+    /// A user-supplied transcript label for one recording. Never put this in
+    /// settings, the model cache or the gallery.
+    pub fn record_as(
+        cfg: Settings,
+        replay: Option<Replay>,
+        cache: Cache,
+        label: &str,
+    ) -> Result<Self> {
+        Self::launch(
+            cfg,
+            true,
+            replay,
+            cache,
+            Some(Self::recording_label(label)?),
+        )
+    }
+
+    pub fn recording_label(input: &str) -> Result<String> {
+        let label = identity_store::valid_name(input)?;
+        ensure!(
+            !["Unknown", "Off-camera"]
+                .iter()
+                .any(|name| label.eq_ignore_ascii_case(name)),
+            "Choose a name other than Unknown or Off-camera"
+        );
+        Ok(label)
+    }
+
+    pub fn single_speaker(&self) -> Option<&str> {
+        self.shared.single_speaker.as_deref()
+    }
+
+    fn launch(
+        cfg: Settings,
+        record: bool,
+        replay: Option<Replay>,
+        cache: Cache,
+        single_speaker: Option<String>,
+    ) -> Result<Self> {
         cfg.validate()?;
         ensure!(record || cfg.use_camera, "Enable a camera to preview");
-        let shared = Arc::new(Shared::new(&cfg));
+        let shared = Arc::new(Shared {
+            single_speaker,
+            ..Shared::new(&cfg)
+        });
         let inner = shared.clone();
         let worker = thread::Builder::new()
             .name("vox-supervisor".into())
@@ -421,7 +468,7 @@ fn supervise(
     }
     let vision = if cfg.use_camera {
         shared.monitor.write().message = "Preparing camera and vision".into();
-        match vision::Models::load(cfg, record, shared) {
+        match vision::Models::load(cfg, record && shared.single_speaker.is_none(), shared) {
             Ok(m) => m,
             Err(e) => {
                 shared.warn(format!("Preview only. Vision unavailable. {e:#}"));
