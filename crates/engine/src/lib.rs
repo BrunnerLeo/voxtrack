@@ -83,6 +83,7 @@ pub struct Metrics {
     pub speech_compute_ms: u64,
     pub drain_ms: Ms,
     pub committed_words: u64,
+    pub attribution: synchronization::AttributionStats,
     pub word_lag_p50_ms: Option<Ms>,
     pub word_lag_p95_ms: Option<Ms>,
     pub word_lag_max_ms: Ms,

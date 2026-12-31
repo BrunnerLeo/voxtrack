@@ -11,6 +11,31 @@ pub const MARGIN: f32 = SPEAKING - UNCERTAIN;
 const TICK: Ms = 40;
 const HISTORY: Ms = 180_000;
 
+// A word can coincide with a brief dip inside an otherwise clear turn.
+// Use half a second on either side only to check a candidate with local
+// evidence. Any conflicting face, scene break or bad view vetoes recovery.
+const EXTRA: Ms = 13 * TICK;
+const MAX_PAUSE: Ms = 5 * TICK;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AttributionStats {
+    pub visible: u64,
+    /// Subset of visible words that required the extended window.
+    pub contextual: u64,
+    pub off_camera: u64,
+    pub missing: u64,
+    pub competing: u64,
+    pub weak: u64,
+}
+impl AttributionStats {
+    pub fn unknown(self) -> u64 {
+        self.missing + self.competing + self.weak
+    }
+    pub fn total(self) -> u64 {
+        self.visible + self.off_camera + self.unknown()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Identity {
     pub profile: Option<ProfileId>,
@@ -96,13 +121,66 @@ impl Timeline {
         self.observations.is_empty()
     }
 
+    fn surrounding_speech(&self, from: Ms, to: Ms, track: TrackId, local: &Votes) -> Option<f32> {
+        // The extra evidence is for short words, not for averaging over a
+        // change of speaker or extrapolating across an incomplete view.
+        if to.saturating_sub(from) > 900 {
+            return None;
+        }
+        let mut last = None;
+        let mut voiced = 0;
+        let mut positive = 0;
+        let mut sum = 0.;
+        let mut identity = local.identity.as_ref();
+        for (&time, obs) in self
+            .observations
+            .range(from.saturating_sub(EXTRA)..=to.saturating_add(EXTRA))
+        {
+            if !obs.complete
+                || obs.faces.iter().any(|f| {
+                    f.ambiguous
+                        || !f.probability.is_finite()
+                        || (f.track != track && f.probability >= UNCERTAIN)
+                })
+            {
+                return None;
+            }
+            let face = obs.faces.iter().find(|f| f.track == track)?;
+            if let Some(id) = &face.identity {
+                if identity.is_some_and(|prior| prior != id) {
+                    return None;
+                }
+                identity = Some(id);
+            }
+            if !obs.voice {
+                continue;
+            }
+            if last.is_some_and(|t| time - t > MAX_PAUSE) {
+                return None;
+            }
+            last = Some(time);
+            voiced += 1;
+            sum += face.probability.clamp(0., 1.);
+            positive += usize::from(face.probability >= SPEAKING);
+        }
+        if voiced < 12 || positive * 2 < voiced {
+            return None;
+        }
+        let score = sum / voiced as f32;
+        (score >= SPEAKING).then_some(score)
+    }
+
     pub fn attribute(&self, start: Ms, end: Ms) -> Speaker {
+        self.resolve(start, end, &mut AttributionStats::default())
+    }
+
+    fn resolve(&self, start: Ms, end: Ms, counts: &mut AttributionStats) -> Speaker {
         let mut votes: HashMap<TrackId, Votes> = HashMap::new();
         let mut voiced = 0;
         let mut off_camera = 0;
         let mut simultaneous = 0;
         let from = start.saturating_sub(80);
-        let to = end.max(start) + 80;
+        let to = end.max(start).saturating_add(80);
         for (_, obs) in self.observations.range(from..=to) {
             if !obs.voice {
                 continue;
@@ -145,10 +223,16 @@ impl Timeline {
                 }
             }
         }
-        if voiced < 3 || simultaneous * 3 >= voiced {
+        if voiced < 3 {
+            counts.missing += 1;
+            return Speaker::unknown();
+        }
+        if simultaneous * 3 >= voiced {
+            counts.competing += 1;
             return Speaker::unknown();
         }
         if off_camera >= 4 && off_camera * 5 >= voiced * 4 {
+            counts.off_camera += 1;
             return Speaker {
                 name: "Off-camera".into(),
                 confidence: off_camera as f32 / voiced as f32,
@@ -158,13 +242,35 @@ impl Timeline {
         let mut sorted: Vec<_> = votes.into_iter().collect();
         sorted.sort_by(|a, b| b.1.sum.total_cmp(&a.1.sum));
         let Some((track, v)) = sorted.first() else {
+            counts.missing += 1;
             return Speaker::unknown();
         };
         let best = v.sum / voiced as f32;
         let next = sorted.get(1).map_or(0., |(_, x)| x.sum / voiced as f32);
-        if best < SPEAKING || best - next < MARGIN || v.positive * 2 < voiced || v.conflict {
+        if v.conflict || (next > 0. && best - next < MARGIN) {
+            counts.competing += 1;
             return Speaker::unknown();
         }
+        let confidence = if best >= SPEAKING && v.positive * 2 >= voiced {
+            best
+        } else if v.seen == voiced
+            && v.positive > 0
+            && best >= 0.55
+            && let Some(score) = self.surrounding_speech(from, to, *track, v)
+        {
+            counts.contextual += 1;
+            score
+        } else {
+            if v.seen < voiced {
+                counts.missing += 1;
+            } else {
+                counts.weak += 1;
+            }
+            return Speaker::unknown();
+        };
+        counts.visible += 1;
+        // A wider speech window must never introduce a name. Identity
+        // evidence is restricted to the word's original neighborhood.
         let mut speaker = Speaker::temporary(*track);
         if v.identified * 4 >= v.seen * 3
             && let Some(id) = &v.identity
@@ -173,17 +279,28 @@ impl Timeline {
             speaker.profile = id.profile;
             speaker.corrected = id.manual;
         }
-        speaker.confidence = best;
+        speaker.confidence = confidence;
         speaker
     }
 
     /// Keep word timestamps intact. Avoid isolated speaker flips due to a single
     /// very short token by evaluating a minimum 240 ms neighborhood.
     pub fn segments(&self, words: Vec<Word>) -> Vec<Segment> {
+        self.segments_counted(words, &mut AttributionStats::default())
+    }
+    pub fn segments_counted(
+        &self,
+        words: Vec<Word>,
+        counts: &mut AttributionStats,
+    ) -> Vec<Segment> {
         let mut result: Vec<Segment> = Vec::new();
         for word in words {
             let pad = 240u64.saturating_sub(word.end.saturating_sub(word.start)) / 2;
-            let speaker = self.attribute(word.start.saturating_sub(pad), word.end + pad);
+            let speaker = self.resolve(
+                word.start.saturating_sub(pad),
+                word.end.saturating_add(pad),
+                counts,
+            );
             if let Some(prev) = result.last_mut()
                 && prev.speaker.track == speaker.track
                 && prev.speaker.profile == speaker.profile

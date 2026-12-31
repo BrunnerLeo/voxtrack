@@ -168,3 +168,128 @@ fn a_marginal_lead_over_an_uncertain_face_cannot_name_a_speaker() {
     scene(&mut t, 2000, 1, &[0.52, 0.78]);
     assert_eq!(t.attribute(2300, 2700).track, None);
 }
+
+// Weak speech between strong frames from the same uninterrupted track.
+fn dip(mut edit: impl FnMut(&mut Observation)) -> Timeline {
+    let mut t = Timeline::default();
+    for at in (0..2000).step_by(40) {
+        let local = (800..=1200).contains(&at);
+        let mut o = Observation {
+            at,
+            voice: true,
+            complete: true,
+            context: 10,
+            faces: vec![Signal {
+                track: 1,
+                probability: if at == 1000 {
+                    0.76
+                } else if local {
+                    0.59
+                } else {
+                    0.94
+                },
+                identity: Some(Identity {
+                    profile: Some(7),
+                    name: "Test A".into(),
+                    manual: false,
+                }),
+                ambiguous: false,
+            }],
+        };
+        edit(&mut o);
+        t.insert(o);
+    }
+    t
+}
+
+fn token(start: u64) -> Word {
+    Word {
+        start,
+        end: start + 200,
+        text: "word".into(),
+        probability: 1.,
+    }
+}
+
+#[test]
+fn short_dip_uses_surrounding_activity_without_borrowing_an_identity() {
+    let t = dip(|_| {});
+    let mut counts = synchronization::AttributionStats::default();
+    let rows = t.segments_counted(vec![token(900)], &mut counts);
+    assert_eq!(rows[0].speaker.profile, Some(7));
+    assert!(rows[0].speaker.confidence >= synchronization::SPEAKING);
+    assert_eq!(
+        (counts.visible, counts.contextual, counts.total()),
+        (1, 1, 1)
+    );
+
+    let t = dip(|o| {
+        if (800..=1200).contains(&o.at) {
+            o.faces[0].identity = None;
+        }
+    });
+    let speaker = t.attribute(900, 1100);
+    assert_eq!((speaker.track, speaker.profile), (Some(1), None));
+    assert!(!speaker.corrected);
+}
+
+#[test]
+fn a_visible_face_or_a_single_spike_is_insufficient() {
+    for case in 0..4 {
+        let t = dip(|o| match case {
+            0 if (800..=1200).contains(&o.at) => o.faces[0].probability = 0.64,
+            1 if (800..=1200).contains(&o.at) && o.at != 1000 => o.faces[0].probability = 0.3,
+            2 if o.at != 1000 => o.faces[0].probability = 0.59,
+            3 if !(800..=1200).contains(&o.at) => o.faces.clear(),
+            _ => {}
+        });
+        assert_eq!(t.attribute(900, 1100).name, "Unknown", "case {case}");
+    }
+}
+
+#[test]
+fn context_cannot_override_a_rival_bad_view_or_turn_boundary() {
+    for case in 0..8 {
+        let t = dip(|o| match case {
+            0 if o.at == 600 => o.faces[0].ambiguous = true,
+            1 if o.at == 600 => o.complete = false,
+            2 if o.at == 600 => o.faces[0].track = 2,
+            3 if (520..=760).contains(&o.at) => o.voice = false,
+            4 if o.at == 600 => o.faces[0].identity.as_mut().unwrap().profile = Some(8),
+            5 if o.at == 600 => o.faces.push(Signal {
+                track: 2,
+                identity: None,
+                probability: 0.5,
+                ambiguous: false,
+            }),
+            6 if o.at == 600 => o.faces[0].probability = f32::NAN,
+            7 if o.at == 1000 => o.faces.push(Signal {
+                track: 2,
+                identity: None,
+                probability: 0.9,
+                ambiguous: false,
+            }),
+            _ => {}
+        });
+        assert_eq!(t.attribute(900, 1100).name, "Unknown", "case {case}");
+    }
+}
+
+#[test]
+fn assignment_counts_partition_words_without_counting_a_recovery_twice() {
+    let mut t = Timeline::default();
+    scene(&mut t, 1000, 1, &[0.9, 0.87]);
+    scene(&mut t, 2000, 1, &[]);
+    scene(&mut t, 3000, 1, &[0.57]);
+    scene(&mut t, 4000, 1, &[0.92]);
+    let mut counts = synchronization::AttributionStats::default();
+    let rows = t.segments_counted((0..5).map(|i| token(i * 1000 + 400)).collect(), &mut counts);
+    assert_eq!(counts.total(), 5);
+    assert_eq!(counts.contextual, 0);
+    assert_eq!((counts.missing, counts.competing, counts.weak), (1, 1, 1));
+    assert_eq!(
+        (counts.unknown(), counts.visible, counts.off_camera),
+        (3, 1, 1)
+    );
+    assert_eq!(rows.iter().map(|r| r.words.len()).sum::<usize>(), 5);
+}

@@ -116,6 +116,7 @@ pub(super) fn run(
     let mut last_final = 0;
     let mut committed = 0usize;
     let mut lag = WordLag::default();
+    let mut attribution = synchronization::AttributionStats::default();
     let mut pending = None;
     loop {
         let next = pending
@@ -163,7 +164,10 @@ pub(super) fn run(
         let now = clock.now();
         if window.finalised {
             last_final = window.end();
-            let segments = shared.timeline.read().segments(words);
+            let segments = shared
+                .timeline
+                .read()
+                .segments_counted(words, &mut attribution);
             if !segments.is_empty() {
                 store
                     .append(id, committed, &segments)
@@ -180,6 +184,7 @@ pub(super) fn run(
                 let m = &mut s.metrics;
                 m.first_final_ms.get_or_insert_with(|| clock.now());
                 m.committed_words = lag.words;
+                m.attribution = attribution;
                 m.word_lag_p50_ms = lag.percentile_ms(50);
                 m.word_lag_p95_ms = lag.percentile_ms(95);
                 m.word_lag_max_ms = lag.max;

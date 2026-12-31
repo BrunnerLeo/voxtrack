@@ -178,7 +178,9 @@ fn main() -> Result<()> {
     let avg = |s: &[f32]| s.iter().sum::<f32>() / s.len().max(1) as f32;
     let m = s.metrics;
     ensure!(
-        m.committed_words == words as u64,
+        m.committed_words == words as u64
+            && m.attribution.total() == m.committed_words
+            && m.attribution.visible == visual_words as u64,
         "Timing population mismatch"
     );
     ensure!(
@@ -198,6 +200,12 @@ fn main() -> Result<()> {
         "visual_segments": known,
         "words": words,
         "visual_words": visual_words,
+        "contextual_words": m.attribution.contextual,
+        "unknown_words": m.attribution.unknown(),
+        "weak_words": m.attribution.weak,
+        "missing_evidence_words": m.attribution.missing,
+        "competing_words": m.attribution.competing,
+        "off_camera_words": m.attribution.off_camera,
         "first_partial_ms": m.first_partial_ms,
         "first_final_ms": m.first_final_ms,
         "max_speaker_probability": peaks,

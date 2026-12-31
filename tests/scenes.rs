@@ -167,6 +167,32 @@ impl Lab {
         let id = s.session.context("Missing session ID")?;
         let rows = store.load(id)?;
         ensure!(e.new_segments(0) == rows, "Reloaded transcript mismatch");
+        let labels = s.metrics.attribution;
+        let words = |predicate: fn(&Segment) -> bool| {
+            rows.iter()
+                .filter(|row| predicate(row))
+                .map(|r| r.words.len() as u64)
+                .sum::<u64>()
+        };
+        ensure!(
+            labels.total() == words(|_| true)
+                && labels.contextual <= labels.visible
+                && labels.visible == words(|r| r.speaker.track.is_some())
+                && labels.off_camera
+                    == words(|r| r.speaker.name == "Off-camera" && r.speaker.track.is_none())
+                && labels.unknown()
+                    == words(|r| r.speaker.name == "Unknown" && r.speaker.track.is_none()),
+            "Attribution totals did not match the saved words"
+        );
+        println!(
+            "Saved words visible={} contextual={} off_camera={} missing={} competing={} weak={}",
+            labels.visible,
+            labels.contextual,
+            labels.off_camera,
+            labels.missing,
+            labels.competing,
+            labels.weak
+        );
         ensure!(
             store.history()?.iter().any(|entry| entry.id == id
                 && entry.finished
@@ -640,6 +666,40 @@ fn two_alternating_three_visible_and_simultaneous() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+#[ignore = "licensed speech, a frozen enrolled listener and an isolated gallery"]
+fn a_recognized_listener_does_not_inherit_an_off_camera_voice() -> Result<()> {
+    let mut lab = Lab::new()?;
+    let profile = lab.enroll(None)?;
+    lab.cfg.recognize = true;
+    lab.cfg.language = Language::German;
+    // Freeze a known subject. Only the unrelated German soundtrack is audible.
+    let stem = lab.root.path().join("listener");
+    fs::copy(lab.fixtures.join("de.wav"), stem.with_extension("wav"))?;
+    let mut frame = vec![0; STRIDE];
+    File::open(lab.fixtures.join("en.rgb"))?.read_exact(&mut frame)?;
+    let mut out = BufWriter::new(File::create(stem.with_extension("rgb"))?);
+    for _ in 0..250 {
+        out.write_all(&frame)?;
+    }
+    out.flush()?;
+    drop(out);
+    let mut recognized = 0;
+    let rows = lab.session(&stem, |s| {
+        recognized += usize::from(s.faces.iter().any(|f| f.profile == Some(profile)));
+    })?;
+    ensure!(
+        recognized >= 10 && !rows.is_empty(),
+        "Missing face match or speech in listener control"
+    );
+    ensure!(
+        rows.iter()
+            .all(|r| r.speaker.track.is_none() && r.speaker.profile.is_none()),
+        "Recognized listener incorrectly received speech"
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "licensed controls for audio and lighting"]
 fn off_camera_dark_silent_mouth_and_background_noise() -> Result<()> {

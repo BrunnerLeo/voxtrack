@@ -1,6 +1,21 @@
 # Windows performance and accuracy
 
-These are local measurements of VoxTrack 0.1.0. They describe the test machine and the specified inputs. Room acoustics, speaker visibility, input gain, thermal limits, drivers and concurrent work can change the results.
+These local measurements describe the test machine and the specified inputs. Room acoustics, speaker visibility, input gain, thermal limits, drivers and concurrent work can change the results.
+
+## Speaker attribution update in 0.1.1
+
+The [licensed replays](../tests/README.md) below used Small Q5, Balanced mode, Vulkan speech and DirectML vision on the Radeon 860M. The direct and additional columns count words on the **same** decode. Additional words needed [nearby speech evidence](../docs/architecture.md). A visible track can be anonymous. None of these counts measure name accuracy or transcription word error rate.
+
+| Input | Words | Direct | Additional | Unknown |
+| --- | ---: | ---: | ---: | ---: |
+| English | 38 | 33 | 0 | 5 |
+| German | 20 | 16 | 1 | 3 |
+| Later English appearance | 27 | 23 | 3 | 1 |
+| Alternating tiles, one minute | 192 | 163 | 8 | 21 |
+
+For the minute replay, 14 words near boundaries were excluded from the side check. Of the 178 scored words, 137 were assigned correctly on the left and 22 on the right, 19 were withheld and none went to the wrong side. Both people were visible and the listener's tile was still. One short scripted example cannot establish a general error rate. A separate test enrolled a visible, stationary listener and paired that image with someone else's audio. Zero of the 20 words were assigned to the listener.
+
+## Original 0.1.0 measurements
 
 ## Results at a glance
 
