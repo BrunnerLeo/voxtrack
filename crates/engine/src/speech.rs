@@ -168,6 +168,9 @@ pub(super) fn run(
                 Some(name) => {
                     synchronization::Timeline::labeled_segments(words, name, &mut attribution)
                 }
+                None if !cfg.use_camera => {
+                    synchronization::Timeline::audio_only_segments(words, &mut attribution)
+                }
                 None => shared
                     .timeline
                     .read()

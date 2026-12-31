@@ -1,6 +1,6 @@
 //! Word attribution is independent of decoder windows and wall-clock completion order.
 //! All observations are indexed by the shared monotonic capture clock.
-use common::{Ms, ProfileId, Segment, Speaker, TrackId, Word};
+use common::{Ms, ProfileId, Segment, Speaker, TrackId, UnassignedReason, Word};
 use std::collections::{BTreeMap, HashMap};
 
 pub const SPEAKING: f32 = 0.70;
@@ -227,11 +227,11 @@ impl Timeline {
         }
         if voiced < 3 {
             counts.missing += 1;
-            return Speaker::unknown();
+            return Speaker::unassigned(UnassignedReason::InsufficientEvidence);
         }
         if simultaneous * 3 >= voiced {
             counts.competing += 1;
-            return Speaker::unknown();
+            return Speaker::unassigned(UnassignedReason::CompetingSignals);
         }
         if off_camera >= 4 && off_camera * 5 >= voiced * 4 {
             counts.off_camera += 1;
@@ -245,13 +245,13 @@ impl Timeline {
         sorted.sort_by(|a, b| b.1.sum.total_cmp(&a.1.sum));
         let Some((track, v)) = sorted.first() else {
             counts.missing += 1;
-            return Speaker::unknown();
+            return Speaker::unassigned(UnassignedReason::InsufficientEvidence);
         };
         let best = v.sum / voiced as f32;
         let next = sorted.get(1).map_or(0., |(_, x)| x.sum / voiced as f32);
         if v.conflict || (next > 0. && best - next < MARGIN) {
             counts.competing += 1;
-            return Speaker::unknown();
+            return Speaker::unassigned(UnassignedReason::CompetingSignals);
         }
         let confidence = if best >= SPEAKING && v.positive * 2 >= voiced {
             best
@@ -265,10 +265,10 @@ impl Timeline {
         } else {
             if v.seen < voiced {
                 counts.missing += 1;
-            } else {
-                counts.weak += 1;
+                return Speaker::unassigned(UnassignedReason::InsufficientEvidence);
             }
-            return Speaker::unknown();
+            counts.weak += 1;
+            return Speaker::unassigned(UnassignedReason::WeakActivity);
         };
         counts.visible += 1;
         // A wider speech window must never introduce a name. Identity
@@ -305,6 +305,12 @@ impl Timeline {
         })
     }
 
+    /// An explicitly disabled camera is distinguishable from a missing view.
+    pub fn audio_only_segments(words: Vec<Word>, counts: &mut AttributionStats) -> Vec<Segment> {
+        counts.missing += words.len() as u64;
+        Self::group(words, |_| Speaker::unassigned(UnassignedReason::AudioOnly))
+    }
+
     /// Apply an explicit transcript label without manufacturing a match.
     pub fn labeled_segments(
         words: Vec<Word>,
@@ -336,6 +342,11 @@ impl Timeline {
                 prev.text.push(' ');
                 prev.text.push_str(&word.text);
                 prev.speaker.confidence = prev.speaker.confidence.min(speaker.confidence);
+                // Keep the original line breaks even when successive words
+                // were withheld for different reasons.
+                if prev.speaker.unassigned_reason != speaker.unassigned_reason {
+                    prev.speaker.unassigned_reason = Some(UnassignedReason::Mixed);
+                }
                 prev.words.push(word);
             } else {
                 result.push(Segment {

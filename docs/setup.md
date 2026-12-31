@@ -68,6 +68,8 @@ This label applies to every word, including interruptions. It works with **Audio
 
 ### Fix Unknown lines
 
+Hover over **Unknown** or click the speaker label to see [the reason](troubleshooting.md#why-a-line-says-unknown) when available. VoxTrack records this information with new transcripts. Older sessions and labels you set to Unknown yourself have no recorded explanation.
+
 1. Open a transcript in Studio or History and close the search field. Click the **Unknown** count beside the search button. In a narrow panel the button shows a speaker icon and a number.
 2. Check the number of selected lines. This action includes only existing **Unknown** lines. It leaves named, numbered and **Off-camera** lines alone. If the rest of the transcript has just one consistent name, the dialog offers it for your review. If several people spoke, cancel and select only the lines that belong together.
 3. Edit the label directly or use **Choose** to fill it from your participants or this transcript. **Enter a new label** clears the field. Click **Apply to selection**. The words and timestamps stay intact. Export again if you want a file with the changes.

@@ -1,5 +1,6 @@
 use super::*;
 use audio_capture::playback::Playback;
+use common::UnassignedReason;
 use egui::ScrollArea;
 
 /// Left edge of the text column. The margin before it carries one lane per
@@ -23,6 +24,33 @@ fn lane_x(left: f32, lane: Option<usize>) -> f32 {
 }
 fn unknown(speaker: &Speaker) -> bool {
     speaker.track.is_none() && speaker.profile.is_none() && speaker.name == "Unknown"
+}
+
+// Keep the explanation separate from the editable label and from any
+// participant name. Older sessions have no evidence to explain.
+fn reason_text(reason: UnassignedReason) -> (&'static str, &'static str) {
+    match reason {
+        UnassignedReason::AudioOnly => (
+            "Audio only",
+            "The camera was off. For a solo recording, choose One speaker before you start.",
+        ),
+        UnassignedReason::InsufficientEvidence => (
+            "Limited evidence",
+            "There was too little synchronized speech and video. Check the camera view and microphone.",
+        ),
+        UnassignedReason::CompetingSignals => (
+            "Conflicting signals",
+            "The evidence did not point to one speaker. Check the voices and faces before labeling.",
+        ),
+        UnassignedReason::WeakActivity => (
+            "Weak match",
+            "The visible speech did not match the audio closely enough. Keep your mouth in view and check the mic level.",
+        ),
+        UnassignedReason::Mixed => (
+            "Multiple reasons",
+            "Different words lacked a reliable match for different reasons.",
+        ),
+    }
 }
 
 /// A reused color never implies the same person. A filtered-out or uncertain
@@ -159,6 +187,22 @@ impl Transcript {
                 .selected
                 .iter()
                 .all(|&i| self.rows.get(i).is_some_and(|r| unknown(&r.speaker)))
+    }
+    pub(super) fn selected_explanation(&self) -> Option<&'static str> {
+        let mut reason = None;
+        for &index in &self.selected {
+            let speaker = &self.rows.get(index)?.speaker;
+            if !unknown(speaker) {
+                return None;
+            }
+            let next = speaker.unassigned_reason?;
+            reason = Some(if reason.is_none_or(|old| old == next) {
+                next
+            } else {
+                UnassignedReason::Mixed
+            });
+        }
+        reason.map(|r| reason_text(r).1)
     }
     fn select_unknown(&mut self) {
         self.clear_selection();
@@ -888,11 +932,27 @@ impl Desktop {
                                 if hovered { p.mint } else { p.muted },
                             );
                         }
+                        let reason = s
+                            .speaker
+                            .unassigned_reason
+                            .filter(|_| unknown(&s.speaker))
+                            .map(reason_text);
+                        if let Some((short, _)) = reason {
+                            let left = x + w + 34.;
+                            if name.right() - left >= measure(ui, short, regular(12.5)) {
+                                text(ui, pos2(left, name.center().y), short, regular(12.5), p.dim);
+                            }
+                        }
                         if who
-                            .on_hover_text(if unknown(&s.speaker) {
-                                "No confident speaker match. Click to label this line."
-                            } else {
-                                "Change the speaker for this line"
+                            .on_hover_ui(|ui| {
+                                if let Some((_, explanation)) = reason {
+                                    ui.label(explanation);
+                                }
+                                ui.label(if unknown(&s.speaker) {
+                                    "Click to label this line."
+                                } else {
+                                    "Change the speaker for this line"
+                                });
                             })
                             .clicked()
                         {
@@ -1310,6 +1370,33 @@ mod tests {
         doc.rows[0].speaker = Speaker::unknown();
         doc.rows[1].speaker = Speaker::unknown();
         assert!(doc.sole_label().is_none());
+    }
+
+    #[test]
+    fn a_correction_never_guesses_why_an_older_or_manual_label_was_unknown() {
+        use UnassignedReason::*;
+        let mut doc = Transcript::default();
+        for speaker in [
+            Speaker::unassigned(AudioOnly),
+            Speaker::unassigned(AudioOnly),
+            Speaker::unassigned(WeakActivity),
+            Speaker::unknown(),
+            Speaker::temporary(8),
+        ] {
+            doc.rows.push(Segment {
+                speaker,
+                ..Default::default()
+            });
+        }
+        assert!(doc.selected_explanation().is_none());
+        doc.selected = BTreeSet::from([0, 1]);
+        assert_eq!(doc.selected_explanation(), Some(reason_text(AudioOnly).1));
+        doc.selected.insert(2);
+        assert_eq!(doc.selected_explanation(), Some(reason_text(Mixed).1));
+        doc.selected.insert(3);
+        assert!(doc.selected_explanation().is_none());
+        doc.selected = BTreeSet::from([1, 4]);
+        assert!(doc.selected_explanation().is_none());
     }
 
     #[test]

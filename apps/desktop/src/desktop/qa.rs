@@ -17,6 +17,8 @@ pub(super) struct Review {
     profiles: bool,
     frames: Vec<f32>,
     before_batch: Vec<Segment>,
+    suggestion_verified: bool,
+    reasons_verified: bool,
     captured: bool,
     hold_storage: Option<std::fs::File>,
     events: std::collections::VecDeque<egui::Event>,
@@ -84,6 +86,8 @@ impl Review {
             profiles: env::var_os("VOXTRACK_QA_PROFILES").is_some() && !static_only,
             frames: vec![],
             before_batch: vec![],
+            suggestion_verified: false,
+            reasons_verified: false,
             captured: false,
             events: Default::default(),
         }))
@@ -931,6 +935,59 @@ impl Desktop {
                         && stored == self.transcript.rows,
                     "The confirmed correction did not restore the original lines and timings"
                 );
+                q.suggestion_verified = true;
+                q.click(ctx, "Studio")?;
+            }
+            104 => {
+                ensure!(
+                    self.page == Page::Studio
+                        && self.next_speaker.is_none()
+                        && !self.cfg.use_camera
+                        && q.replay.is_some(),
+                    "Expected the next isolated audio-only replay"
+                );
+                q.click(ctx, "record")?;
+            }
+            105 => {
+                if self.run.is_some() {
+                    ensure!(
+                        self.run.as_ref().and_then(Engine::single_speaker).is_none(),
+                        "The solo label leaked into a later session"
+                    );
+                    return Ok(());
+                }
+                ensure!(self.history.len() == 3 && !self.transcript.rows.is_empty());
+                let saved =
+                    session_store::Store::open(&self.cfg.storage)?.load(self.history[0].id)?;
+                ensure!(
+                    saved == self.transcript.rows
+                        && saved.iter().all(|r| r.speaker
+                            == Speaker::unassigned(common::UnassignedReason::AudioOnly)),
+                    "Expected an explanation for every automatic audio-only line"
+                );
+                snapshot!("audio-only-reasons");
+                q.click(ctx, "fix-unknown")?;
+            }
+            106 => {
+                ensure!(
+                    matches!(self.dialog,Some(Dialog::Correct(ref value)) if value.is_empty())
+                        && self.transcript.selected.len() == self.transcript.rows.len()
+                        && self.transcript.selected_explanation().is_some(),
+                    "Check the audio-only correction and the empty suggestion"
+                );
+                snapshot!("audio-only-explanation");
+                q.click(ctx, "cancel")?;
+            }
+            107 => {
+                ensure!(self.dialog.is_none());
+                let saved =
+                    session_store::Store::open(&self.cfg.storage)?.load(self.history[0].id)?;
+                ensure!(
+                    saved == self.transcript.rows
+                        && saved.iter().all(|r| r.speaker.unassigned_reason
+                            == Some(common::UnassignedReason::AudioOnly))
+                );
+                q.reasons_verified = true;
                 q.index = 98;
             }
             _ => {
@@ -939,8 +996,8 @@ impl Desktop {
                 let mut data = serde_json::json!({"frames":dts.len(),"lines":self.transcript.rows.len(),"gallery_verified":q.profiles,"selectors_verified":q.selectors,"restart_verified":q.reopen});
                 data["batch_unknown_verified"] = serde_json::json!(!q.static_only);
                 data["one_speaker_verified"] = serde_json::json!(q.profiles);
-                data["suggestion_verified"] =
-                    serde_json::json!(q.profiles && self.review.rows == q.before_batch);
+                data["suggestion_verified"] = serde_json::json!(q.suggestion_verified);
+                data["reasons_verified"] = serde_json::json!(q.reasons_verified);
                 if !dts.is_empty() {
                     data["mean_fps"] =
                         serde_json::json!(dts.len() as f32 / dts.iter().sum::<f32>());

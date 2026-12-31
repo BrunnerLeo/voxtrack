@@ -723,9 +723,12 @@ impl Desktop {
                         ui,
                         p,
                         &format!(
-                            "You selected {count} {noun} marked Unknown. Confirm the speaker before applying the label."
+                            "{count} {noun} marked Unknown. Confirm that the label fits the entire selection."
                         ),
                     );
+                    if let Some(explanation) = doc.selected_explanation() {
+                        body(ui, p, explanation);
+                    }
                 } else {
                     body(
                         ui,
@@ -767,6 +770,7 @@ impl Desktop {
                                 corrected: true,
                                 confidence: 1.,
                                 track: None,
+                                unassigned_reason: None,
                             };
                             (index, row)
                         })

@@ -302,6 +302,66 @@ fn explicit_label_preserves_word_times_and_has_no_biometric_link() {
 }
 
 #[test]
+fn unknown_words_keep_their_reasons_without_changing_line_breaks() {
+    use common::UnassignedReason::*;
+    let mut t = Timeline::default();
+    scene(&mut t, 1000, 1, &[0.9, 0.87]);
+    scene(&mut t, 2000, 1, &[0.41]);
+    scene(&mut t, 3000, 1, &[0.96]);
+    assert_eq!(
+        t.attribute(200, 400).unassigned_reason,
+        Some(InsufficientEvidence)
+    );
+    assert_eq!(
+        t.attribute(1200, 1400).unassigned_reason,
+        Some(CompetingSignals)
+    );
+    assert_eq!(
+        t.attribute(2200, 2400).unassigned_reason,
+        Some(WeakActivity)
+    );
+    assert_eq!(t.attribute(3200, 3400).unassigned_reason, None);
+    let mut counts = synchronization::AttributionStats::default();
+    let words = vec![token(400), token(1300), token(2200), token(2500)];
+    let rows = t.segments_counted(words.clone(), &mut counts);
+    assert_eq!((counts.missing, counts.competing, counts.weak), (1, 1, 2));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].words, words);
+    assert_eq!(rows[0].speaker.unassigned_reason, Some(Mixed));
+    assert_eq!(rows[0].speaker.name, "Unknown");
+    assert_eq!(
+        (rows[0].speaker.profile, rows[0].speaker.track),
+        (None, None)
+    );
+}
+
+#[test]
+fn audio_only_explains_the_missing_view_unless_explicitly_named() {
+    let words = vec![token(200), token(440), token(4000)];
+    let mut counts = synchronization::AttributionStats::default();
+    let rows = Timeline::audio_only_segments(words.clone(), &mut counts);
+    assert_eq!(
+        (counts.total(), counts.unknown(), counts.missing),
+        (3, 3, 3)
+    );
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|r| r.speaker == common::Speaker::unassigned(common::UnassignedReason::AudioOnly))
+    );
+    let labeled = Timeline::labeled_segments(words, "Narrator", &mut counts);
+    assert_eq!((counts.total(), counts.manual), (6, 3));
+    assert!(
+        labeled
+            .iter()
+            .all(|r| r.speaker.unassigned_reason.is_none())
+    );
+    for (a, b) in rows.iter().zip(&labeled) {
+        assert_eq!((&a.words, a.start, a.end), (&b.words, b.start, b.end));
+    }
+}
+
+#[test]
 fn assignment_counts_partition_words_without_counting_a_recovery_twice() {
     let mut t = Timeline::default();
     scene(&mut t, 1000, 1, &[0.9, 0.87]);

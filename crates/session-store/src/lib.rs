@@ -306,6 +306,54 @@ mod tests {
         }
     }
     #[test]
+    fn protected_unknown_reason_survives_reload_and_clears_on_correction() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Store::open(d.path()).unwrap();
+        let id = s.start().unwrap();
+        let mut row = segment("sample");
+        row.speaker = Speaker::unassigned(common::UnassignedReason::CompetingSignals);
+        s.append(id, 0, std::slice::from_ref(&row)).unwrap();
+        drop(s);
+        let mut s = Store::open(d.path()).unwrap();
+        assert_eq!(s.load(id).unwrap(), [row.clone()]);
+        let session = s.history().unwrap().remove(0);
+        let mut legacy = row.clone();
+        legacy.speaker = Speaker::unknown();
+        let legacy_json = serde_json::to_value(&legacy).unwrap();
+        assert!(legacy_json["speaker"].get("unassigned_reason").is_none());
+        assert_eq!(
+            serde_json::from_value::<Segment>(legacy_json).unwrap(),
+            legacy
+        );
+        for format in export::Format::ALL {
+            let actual = export::render(format, &session, std::slice::from_ref(&row)).unwrap();
+            if format == export::Format::Json {
+                let v: serde_json::Value = serde_json::from_slice(&actual).unwrap();
+                assert_eq!(
+                    v["segments"][0]["speaker"]["unassigned_reason"],
+                    "competing_signals"
+                );
+                assert_eq!(
+                    serde_json::from_value::<Segment>(v["segments"][0].clone()).unwrap(),
+                    row
+                );
+            } else {
+                assert_eq!(
+                    actual,
+                    export::render(format, &session, std::slice::from_ref(&legacy)).unwrap()
+                );
+            }
+        }
+        row.speaker = Speaker {
+            name: "Reader".into(),
+            corrected: true,
+            ..Default::default()
+        };
+        s.update(id, &[(0, row.clone())]).unwrap();
+        assert_eq!(s.load(id).unwrap(), [row]);
+    }
+
+    #[test]
     fn autosave_and_atomic_batch_correction() {
         let d = tempfile::tempdir().unwrap();
         let mut s = Store::open(d.path()).unwrap();

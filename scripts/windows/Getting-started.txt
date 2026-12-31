@@ -32,6 +32,8 @@ Enter a name and confirm. All words in that recording use this label.
 The next recording returns to automatic speakers. For microphone-only use,
 choose Camera > Audio only. A speaker label does not change camera settings.
 
+Hover over an automatic Unknown label for an explanation. You can also
+click the label to see what happened. Older sessions have no saved reason.
 To fix saved lines, close transcript search and click the Unknown count.
 Review the selection, enter a label and choose Apply to selection. Only use
 this for a group of lines spoken by the same person. You can also click

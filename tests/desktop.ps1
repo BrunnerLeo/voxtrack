@@ -52,8 +52,8 @@ try {
         if (-not $StaticOnly -and -not $result.batch_unknown_verified) {
             throw 'The Unknown correction was not verified.'
         }
-        if ($Profiles -and (-not $result.one_speaker_verified -or -not $result.suggestion_verified)) {
-            throw 'The single-speaker checks did not finish.'
+        if ($Profiles -and (-not $result.one_speaker_verified -or -not $result.suggestion_verified -or -not $result.reasons_verified)) {
+            throw 'The single-speaker or audio-only explanation checks did not finish.'
         }
         $result | ConvertTo-Json
     }

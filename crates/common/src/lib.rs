@@ -43,6 +43,18 @@ pub struct Word {
     pub probability: f32,
 }
 
+/// Why the recording pipeline withheld a speaker label. Older sessions
+/// and manually cleared labels have no recorded reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnassignedReason {
+    AudioOnly,
+    InsufficientEvidence,
+    CompetingSignals,
+    WeakActivity,
+    Mixed,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Speaker {
     pub track: Option<TrackId>,
@@ -50,12 +62,20 @@ pub struct Speaker {
     pub name: String,
     pub confidence: f32,
     pub corrected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unassigned_reason: Option<UnassignedReason>,
 }
 impl Speaker {
     pub fn unknown() -> Self {
         Self {
             name: "Unknown".into(),
             ..Self::default()
+        }
+    }
+    pub fn unassigned(reason: UnassignedReason) -> Self {
+        Self {
+            unassigned_reason: Some(reason),
+            ..Self::unknown()
         }
     }
     pub fn temporary(track: TrackId) -> Self {

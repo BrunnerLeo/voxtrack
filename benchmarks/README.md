@@ -21,6 +21,19 @@ Each language column counts words assigned to the visible track. Recognition was
 
 A separate end-to-end control assigned 32 of 35 quiet English words to a visible track. The saved WAV matched all 160,000 input samples. Low-level white noise produced no words or active highlights. The enrolled listener received zero of 40 words across two runs with another person's speech, once at each volume. In the harder two-moving-face control, only 7 of 51 words in the scored intervals were assigned. All seven went to the correct side, but the live display also highlighted the wrong side on 66 polls. Competing motion remains a limitation. Review labels before sharing.
 
+### Large V3 Turbo on quiet German speech
+
+For this check, we selected German and Higher accuracy and used the same detection frequencies, hardware and backends as above. Each run replayed the same ten seconds of German video in a fresh process. For the quieter version we divided the audio amplitude by 64. We ran [89bae42](https://github.com/BrunnerLeo/voxtrack/commit/89bae42b8ea7c1f40ee48465d5a1b5c6b0ff4843) first, [0.1.2](https://github.com/BrunnerLeo/voxtrack/commit/fe3d64363fdf185b697eac65ef207058d72fdb41) twice, then the earlier build again.
+
+| Input | Before, both trials | 0.1.2, both trials |
+| --- | ---: | ---: |
+| Quiet | 15 visible, 5 Unknown | 20 visible, 0 Unknown |
+| Original level | 19 visible, 1 Unknown | 19 visible, 1 Unknown |
+
+Each cell gives the counts **per run**. All eight runs produced 20 words, with no Off-camera assignments and no dropped audio or speech windows. On the quiet input, the updated speaker worker adjusted 62 of 62 face checks. At the original level it adjusted one of 62. These are repeated measurements on a single clip. The comparison says nothing about the identity behind a label or the accuracy of the words.
+
+The direct two-face test above used the standard source positions. In a separate [moving face check](../tests/fixtures.ps1) using seconds 36 and 75 of the same English source as two tiles, a run gave one word to the silent tile. Repeats sometimes produced no wrong labels and few positive labels. A clean run on one composite does not establish reliable separation of two moving mouths.
+
 ## Speaker attribution update in 0.1.1
 
 The [licensed replays](../tests/README.md) below used Small Q5, Balanced mode, Vulkan speech and DirectML vision on the Radeon 860M. The direct and additional columns count words on the **same** decode. Additional words needed [nearby speech evidence](../docs/architecture.md). A visible track can be anonymous. None of these counts measure name accuracy or transcription word error rate.

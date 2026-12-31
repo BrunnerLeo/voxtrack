@@ -48,9 +48,23 @@ After preparing the [licensed inputs](../tests/README.md) and verified Small kit
 - **Camera preview without active speaker scores.** Preview alone has no audio. Start a session with consent. Allow at least a second of synchronized face crops and speech. Severe darkness, a covered mouth, motion, audio delay or multiple overlapping voices can keep the result uncertain.
 - **Missing or incorrect names.** Make sure global recognition and the profile are enabled. Face the lens in good light. Add samples from a second angle with renewed consent. A higher threshold is more conservative. If profiles look too similar, a match can be withheld even above threshold. Use **Keep unnamed** or an explicit label. Correct saved lines separately with **Set speaker**.
 - **Two faces highlighted for one voice.** The model can mistake unrelated mouth movement for speech, especially when people speak in a room with a TV or a remote call. It may show both as active and leave a passage unnamed. Review the saved lines and apply a speaker correction in History.
-- **Off-camera or Unknown.** Off-camera means the system heard speech while the visible faces appeared inactive. Missing camera evidence, a weak speech score or competing faces can produce Unknown. Choosing a less restrictive face match threshold will not resolve missing speech evidence. For solo dictation, use [One speaker](setup.md#label-a-single-speaker) before recording. For a saved meeting, [review Unknown lines](setup.md#fix-unknown-lines).
+- **Off-camera or Unknown.** Off-camera means the system heard speech while the visible faces appeared inactive. [Check the reason for an Unknown label](#why-a-line-says-unknown). Choosing a less restrictive face match threshold will not resolve missing speech evidence. For solo dictation, use [One speaker](setup.md#label-a-single-speaker) before recording. For a saved meeting, [review Unknown lines](setup.md#fix-unknown-lines).
 - **Check the cause.** During a recording, open **Performance**. The word counts reflect the automatic decisions at save time. **Missing** includes audio-only speech or insufficient usable video. **Competing** indicates ambiguity. **Weak** means the available speech scores did not support assignment. If **Active speaker** is off in automatic mode, check the camera and Light-ASD under Models. A nearby speech count is already included in the visible count.
 - **Quiet voices lose labels.** **Performance → Quiet voice adjustment** appears when VoxTrack has raised the level for the speaker model. Each check covers one face in a short audio window. If this happens often and **Weak** stays high, check the selected microphone and move it closer. The adjustment leaves your microphone settings, speech decoder input and saved audio unchanged. It cannot recover an obscured face or separate overlapping voices.
+
+## Why a line says Unknown
+
+Hover over the label or click it to see the explanation. The same explanation appears when you select several lines with the same cause. A reason describes the evidence available when the words were saved. It cannot say exactly what happened in the room.
+
+| Label | What to check |
+| --- | --- |
+| Audio only | The camera was disabled. Choose **One speaker** before a solo recording, or turn the camera on for automatic speaker matching. |
+| Limited evidence | There was too little synchronized speech and video. Check the microphone meter, camera view, lighting and any interruptions. |
+| Weak match | The visible activity did not match the audio closely enough. Keep your mouth in frame and check the microphone level. |
+| Conflicting signals | More than one face may be active, or identity evidence may disagree. Review the turn before entering a name. |
+| Multiple reasons | The words or selected lines have different causes. Inspect individual lines. |
+
+A manually cleared label and a session recorded before this feature have no recorded reason. A plain text export contains only the usual times, labels and text. JSON can include the optional reason. A correction removes it.
 
 ## Slow transcription
 
