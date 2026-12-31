@@ -364,3 +364,76 @@ fn rapid_press_and_release_on_different_rows_never_commits() {
     s.settle();
     assert_eq!((s.value, s.changes), (0, 0));
 }
+
+#[test]
+fn keyboard_can_open_a_focused_field_without_the_mouse() {
+    for opener in [Key::ArrowDown, Key::Enter, Key::Space] {
+        let mut s = Screen::new(rect(10., 10., 300., 35.), false);
+        s.key(Key::Tab);
+        s.key(opener);
+        assert!(
+            egui::Popup::is_any_open(&s.ctx),
+            "{opener:?} did not open the menu"
+        );
+        s.key(Key::ArrowDown);
+        s.key(Key::Enter);
+        assert_eq!((s.value, s.changes), (1, 1));
+    }
+}
+
+#[test]
+fn typing_a_model_name_can_skip_a_shared_prefix() {
+    let mut s = Screen::new(rect(10., 10., 300., 35.), false);
+    s.options = vec![
+        (0, "Whisper Tiny".into()),
+        (1, "Whisper Small".into()),
+        (2, "Whisper Base".into()),
+    ];
+    s.open();
+    for letter in ["b", "a", "s"] {
+        s.pass(vec![Event::Text(letter.into())]);
+    }
+    s.key(Key::Enter);
+    assert_eq!((s.value, s.changes), (2, 1));
+}
+
+#[test]
+fn a_release_before_a_pointer_move_still_chooses_the_clicked_row() {
+    for modal in [false, true] {
+        let mut s = Screen::new(rect(10., 10., 300., 35.), modal);
+        s.open();
+        let a = s.option(1).center();
+        let b = s.option(2).center();
+        s.pass(vec![Event::PointerMoved(a), click_event(a, true)]);
+        s.pass(vec![click_event(a, false), Event::PointerMoved(b)]);
+        s.settle();
+        assert_eq!((s.value, s.changes), (1, 1), "modal={modal}");
+    }
+}
+
+#[test]
+fn moving_back_after_releasing_elsewhere_never_confirms_a_choice() {
+    let mut s = Screen::new(rect(10., 10., 300., 35.), false);
+    s.open();
+    let a = s.option(1).center();
+    let b = s.option(2).center();
+    s.pass(vec![Event::PointerMoved(a), click_event(a, true)]);
+    s.pass(vec![
+        Event::PointerMoved(b),
+        click_event(b, false),
+        Event::PointerMoved(a),
+    ]);
+    s.settle();
+    assert_eq!((s.value, s.changes), (0, 0));
+}
+
+#[test]
+fn lifting_a_touch_pointer_commits_once() {
+    let mut s = Screen::new(rect(10., 10., 300., 35.), false);
+    s.open();
+    let a = s.option(2).center();
+    s.pass(vec![Event::PointerMoved(a), click_event(a, true)]);
+    s.pass(vec![click_event(a, false), Event::PointerGone]);
+    s.settle();
+    assert_eq!((s.value, s.changes), (2, 1));
+}

@@ -18,7 +18,6 @@ pub(super) struct Review {
     frames: Vec<f32>,
     captured: bool,
     hold_storage: Option<std::fs::File>,
-    preview_clicked: bool,
     events: std::collections::VecDeque<egui::Event>,
 }
 impl Review {
@@ -84,7 +83,6 @@ impl Review {
             profiles: env::var_os("VOXTRACK_QA_PROFILES").is_some() && !static_only,
             frames: vec![],
             captured: false,
-            preview_clicked: false,
             events: Default::default(),
         }))
     }
@@ -255,14 +253,35 @@ impl Desktop {
                 }
                 ensure!(self.files.len() == 4, "Offline model installation failed");
                 self.toast = None;
-                if !q.preview_clicked {
-                    snapshot!("ready");
-                    q.click(ctx, "preview")?;
-                    q.preview_clicked = true;
-                    q.captured = false;
-                    q.due = Instant::now() + Duration::from_millis(250);
-                    return Ok(());
-                }
+                snapshot!("ready");
+                q.click(ctx, "studio-model")?;
+                q.index = 77;
+            }
+            78 => {
+                let tiny = CATALOG
+                    .iter()
+                    .filter(|e| e.role == "Speech")
+                    .position(|e| e.id == "tiny")
+                    .context("Missing Tiny")?;
+                q.click(ctx, ("option", "studio-model", tiny))?;
+            }
+            79 => {
+                ensure!(
+                    self.cfg.model == "tiny" && !self.installed("tiny") && self.transfer.is_none()
+                );
+                snapshot!("installed-alternative");
+                q.click(ctx, "use-installed")?;
+            }
+            80 => {
+                ensure!(
+                    self.installed(&self.cfg.model)
+                        && self.transfer.is_none()
+                        && self.run.is_none(),
+                    "Switching back to the installed model should not start a download or capture"
+                );
+                q.click(ctx, "preview")?;
+            }
+            81 => {
                 ensure!(self.run.is_some(), "Camera preview failed");
                 if self.monitor.faces.is_empty() {
                     return Ok(());

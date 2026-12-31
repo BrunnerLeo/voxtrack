@@ -4,13 +4,13 @@ Open VoxTrack.exe with all the adjacent DLLs in place. The normal launcher uses
 Vulkan when available. Run VoxTrack.exe --cpu-safe to force CPU inference for
 both speech and vision without changing your saved settings.
 
-1. Open Models. Choose a speech model, then Set up selected kit. Whisper Small
+1. Open Models. Choose a speech model, then Review setup. Whisper Small
    is the initial multilingual choice. Review the four files and download, or
    use Import folder with the matching files. The Light-ASD file is embedded.
    After verification no connection is required. Try Small on the Radeon 860M.
    For CPU-only live work try Tiny first and compare Base on your microphone.
 2. Select your microphone and camera. Start preview only opens the camera.
-   For audio-only use, choose No camera. Choose German or English for a known
+   For audio-only use, choose Audio only. Choose German or English for a known
    language, or use Auto-detect.
 3. Obtain permission from everyone before recording or enrolling. Click a face
    to label its visible track, or confirm consent to enroll four samples.
@@ -22,9 +22,18 @@ both speech and vision without changing your saved settings.
    Check audio in History flags possible gaps. Open the session to see counts.
    If a transcript falls behind, stop normally and let queued speech finish.
 5. Export saves readable files outside the protected database. Select the local
-   storage folder in Settings. Keep it outside cloud sync. Delete transcripts,
-   local WAV files, models and enrolled profiles in the app before uninstalling
-   if you wish to remove user data. Uninstall preserves your data.
+   storage folder in Settings > Storage. Keep it outside cloud sync. Uninstall
+   preserves your data. Use the app to delete transcripts, WAV files, models
+   and enrolled profiles before uninstalling if you want to remove them.
+
+Studio controls
+Choose a model, language, microphone or camera by clicking a menu row.
+Use the arrow keys to highlight an option, then press Enter. Esc cancels.
+Preferences save automatically. If saving fails, use Retry saving settings.
+Refresh devices in Settings if the list changes. Camera changes end preview.
+A recording keeps its original inputs. Click its timer to return to Studio.
+Ctrl+1 to Ctrl+4 open Studio, History, Participants and Models. Ctrl+Comma
+opens Settings.
 
 Setup and limitations
 https://github.com/BrunnerLeo/voxtrack/blob/main/docs/setup.md

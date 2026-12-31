@@ -12,7 +12,7 @@ VoxTrack processes speech, camera frames and participant matches on the computer
 
 ## Where the files live
 
-The default Windows folder is `%LOCALAPPDATA%\VoxTrack\data`. On Linux the default is `$XDG_DATA_HOME/voxtrack` or `~/.local/share/voxtrack`. **Settings → Local storage** changes the active folder for data and models. Existing files are left in the original folder. The settings file stays at the default location so the app can find the chosen directory next time.
+The default Windows folder is `%LOCALAPPDATA%\VoxTrack\data`. On Linux the default is `$XDG_DATA_HOME/voxtrack` or `~/.local/share/voxtrack`. **Settings → Storage → Local storage** changes the active folder for data and models. Existing files are left in the original folder. The settings file stays at the default location so the app can find the chosen directory next time.
 
 | File | Contents | Protection |
 | --- | --- | --- |
@@ -55,7 +55,7 @@ Retrieve the same key on each launch. This shell example has not been run on Lin
 
 ## Deletion and retention
 
-- **Participants** can disable a profile while preserving its encrypted samples. Deleting a profile removes the profile and all its samples. **Settings → Clear all participants** applies to all profiles in the current storage folder. Previously saved speaker labels stay in transcripts. Edit or delete those sessions separately.
+- **Participants** can disable a profile while preserving its encrypted samples. Deleting a profile removes the profile and all its samples. **Settings → Storage → Clear all participants** applies to all profiles in the current storage folder. Previously saved speaker labels stay in transcripts. Edit or delete those sessions separately.
 - **History → Delete session** removes the session, its transcript and associated managed WAV. The retention setting applies only to managed recordings. At startup, expired audio is removed using the session start date. Options are 1, 7, 30 or 90 days or **Until deleted**. The initial setting is 30 days if audio is enabled. Files in other storage folders are unaffected.
 - SQLite connections enable [secure_delete](https://www.sqlite.org/pragma.html#pragma_secure_delete) for ordinary rows and use rollback journals. The app cannot guarantee physical erasure on SSDs, file-system snapshots or backups. Exported files, copied recordings and separate test directories are outside retention.
 - Uninstall preserves settings, models and saved data. To clear a computer, remove the relevant sessions and profiles, close the app, then review the default folder, any alternate folders, exports and backups separately.

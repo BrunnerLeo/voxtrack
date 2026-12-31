@@ -55,6 +55,16 @@ impl<T: PartialEq + Clone> Menu<T> {
             && let Some((key, _)) = options
                 .iter()
                 .find(|(_, label)| label.to_lowercase().starts_with(&self.search))
+                .or_else(|| {
+                    options.iter().find(|(_, label)| {
+                        // A shared prefix such as "Whisper" should not prevent
+                        // typing "base" or "small" directly.
+                        label
+                            .split_whitespace()
+                            .skip(1)
+                            .any(|word| word.to_lowercase().starts_with(&self.search))
+                    })
+                })
         {
             self.cursor = key.clone();
             return true;
@@ -65,19 +75,35 @@ impl<T: PartialEq + Clone> Menu<T> {
 
 // Read the position from the actual event. A busy renderer can receive
 // press, movement and release all in one frame at different coordinates.
-fn pressed_at(ctx: &Context) -> Option<Pos2> {
+fn button_position(ctx: &Context, pressed: bool) -> Option<Pos2> {
     ctx.input(|i| {
         i.events.iter().rev().find_map(|e| match e {
             egui::Event::PointerButton {
-                pressed: true,
+                pressed: state,
                 button: egui::PointerButton::Primary,
                 pos,
                 ..
-            } => Some(*pos),
+            } if *state == pressed => Some(*pos),
             _ => None,
         })
     })
 }
+
+// A frame can include movement *after* a release. Respect the hit test
+// at the button event, including the layer that received it, so a popup
+// never activates an obscured control underneath it.
+fn over(response: &Response, pos: Pos2) -> bool {
+    if !response.interact_rect.contains(pos) {
+        return false;
+    }
+    let ctx = &response.ctx;
+    if ctx.input(|i| i.pointer.interact_pos()) == Some(pos) {
+        response.contains_pointer()
+    } else {
+        ctx.layer_id_at(pos) == Some(response.layer_id)
+    }
+}
+
 fn near(origin: Pos2, pos: Pos2) -> bool {
     (pos.x - origin.x).abs() <= 32. && (pos.y - origin.y).abs() <= 9.
 }
@@ -90,27 +116,22 @@ pub fn choice_clicked(field: &Response) -> bool {
     }
     let ctx = &field.ctx;
     let id = field.id.with("choice-press");
-    if let Some(pos) = pressed_at(ctx) {
-        if field.contains_pointer() && field.interact_rect.contains(pos) {
+    if let Some(pos) = button_position(ctx, true) {
+        if over(field, pos) {
             ctx.data_mut(|d| d.insert_temp(id, pos));
         } else {
             ctx.data_mut(|d| d.remove::<Pos2>(id));
         }
     }
-    let release = ctx.input(|i| i.pointer.primary_released());
-    if !release {
+    let Some(up) = button_position(ctx, false) else {
         return field.clicked();
-    }
+    };
     let origin = ctx.data_mut(|d| {
         let p = d.get_temp::<Pos2>(id);
         d.remove::<Pos2>(id);
         p
     });
-    let pos = ctx.input(|i| i.pointer.interact_pos());
-    field.contains_pointer()
-        && origin
-            .zip(pos)
-            .is_some_and(|(down, up)| field.interact_rect.contains(up) && near(down, up))
+    origin.is_some_and(|down| near(down, up) && over(field, up))
 }
 
 // Duplicate Windows device names still have distinct stable identifiers.
@@ -190,9 +211,8 @@ pub fn select<T: PartialEq + Clone + Send + Sync + 'static>(
                 Popup::close_id(&ctx, popup);
             }
         }
-        let origin = pressed_at(&ctx);
-        let (release, pointer) =
-            ctx.input(|i| (i.pointer.primary_released(), i.pointer.interact_pos()));
+        let origin = button_position(&ctx, true);
+        let release = button_position(&ctx, false);
         if origin.is_some() {
             menu.pressed = None;
         }
@@ -227,24 +247,19 @@ pub fn select<T: PartialEq + Clone + Send + Sync + 'static>(
                         for (i, (key, _)) in options.iter().enumerate() {
                             let row = section(ui, ROW);
                             let item = hit(ui, row, ("option", &id, i));
-                            let inside = item.contains_pointer()
-                                && pointer
-                                    .is_some_and(|pos| row.intersect(ui.clip_rect()).contains(pos));
-                            if inside
-                                && let Some(pos) = origin
-                                && item.interact_rect.contains(pos)
+                            if let Some(pos) = origin
+                                && over(&item, pos)
                             {
                                 menu.pressed = Some((key.clone(), pos));
                             }
                             // A trackpad can easily exceed egui's click threshold.
                             // Accept modest motion within one visible row, but never
                             // a scroll, a drag between values or a reordered device.
-                            let released = release
-                                && inside
-                                && menu.pressed.as_ref().is_some_and(|(down, origin)| {
-                                    down == key && pointer.is_some_and(|pos| near(*origin, pos))
-                                });
-                            if released || (item.clicked() && !release && !moved) {
+                            let released = menu.pressed.as_ref().is_some_and(|(down, start)| {
+                                down == key
+                                    && release.is_some_and(|up| near(*start, up) && over(&item, up))
+                            });
+                            if released || (item.clicked() && release.is_none() && !moved) {
                                 choice = Some(i);
                             }
                             let active = selected == Some(i);
@@ -298,7 +313,7 @@ pub fn select<T: PartialEq + Clone + Send + Sync + 'static>(
                         }
                     });
             });
-        if release {
+        if release.is_some() {
             menu.pressed = None;
         }
         if let Some(i) = choice {

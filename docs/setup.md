@@ -6,16 +6,16 @@ Use an AVX2-capable x64 computer with an OpenGL-capable display driver. The prim
 
 ### Run a Windows package
 
-- **Installer**. Open `VoxTrack-0.1.0-win-x64.msi`. The per-user installation goes under `%LOCALAPPDATA%\Programs\VoxTrack`. The Start menu includes normal and CPU-safe shortcuts.
+- **Installer**. Open `VoxTrack-0.1.1-win-x64.msi`. The per-user installation goes under `%LOCALAPPDATA%\Programs\VoxTrack`. The Start menu includes normal and CPU-safe shortcuts.
 - **Portable**. Extract the entire ZIP into an application folder you control. Run `VoxTrack.exe`. Keep `VoxTrack-Vulkan.exe` and the supplied DLLs next to it.
-- **Integrity**. This build is unsigned. Compare the SHA-256 of the package against a trusted copy of `SHA256SUMS.txt`. PowerShell can show the digest with `Get-FileHash -Algorithm SHA256 .\VoxTrack-0.1.0-win-x64.msi`. Follow your organization’s software installation policy.
+- **Integrity**. This build is unsigned. Compare the SHA-256 of the package against a trusted copy of `SHA256SUMS.txt`. PowerShell can show the digest with `Get-FileHash -Algorithm SHA256 .\VoxTrack-0.1.1-win-x64.msi`. Follow your organization’s software installation policy.
 - **Data**. Both editions use the current user’s data folder by default. Uninstalling the app leaves that data in place. See [privacy and storage](privacy.md).
 
 The repository contains source and build scripts. Generated packages live under `dist` on the build computer.
 
 ### Install the models
 
-Open **Models**, select the multilingual speech model, then choose **Set up selected kit**. This action shows the missing files, their licenses and total download size before any installation starts. Use **Download models** for the selected items or **Import folder** for local copies. Canceling keeps files already verified and installed.
+Select a speech model in **Studio** and click **Review model files**. You can also open **Models**, click a model name and choose **Review setup**. The review lists the missing files, their licenses and the total download size. Choosing a model alone never starts a download. When the current choice is missing and exactly one speech model is installed, an empty Studio also offers a button to use that model immediately. Use **Download models** for the selected items or **Import folder** for local copies. Canceling keeps files already verified and installed.
 
 ![Model selection dialog showing the Small kit, local folder import and download](model-setup.png)
 
@@ -34,12 +34,27 @@ The initial choice is Whisper Small with YuNet for detection, Light-ASD for spea
 
 For offline transfer, copy the exact files from another installation’s `models` folder. Choose the folder containing the files directly. The embedded classifier fills in for an absent `light-asd.onnx`. Folder import makes no network requests. Single-file import accepts another filename if the bytes match. See the [catalog](../models/catalog.json) for the exact revisions, sizes and SHA-256 digests. Other quantizations, English-only weights and arbitrary ONNX graphs are rejected. Remove unused models from **Models** when idle.
 
+### Studio controls
+
+The sidebar opens **Studio** (Ctrl+1), **History** (Ctrl+2), **Participants** (Ctrl+3) and **Models** (Ctrl+4). Press Ctrl+Comma for **Settings**. In a narrow window, **People** opens the participant manager.
+
+Click anywhere on a menu row to choose a value. With the keyboard, focus a field with Tab, press Down to open it and use the arrow keys or type the start of a name. For example, type `base` to find Whisper Base. Enter confirms the highlighted option. Esc cancels. The check mark shows the current choice.
+
+Settings are saved locally. If a preference cannot be written, use **Retry saving settings** after fixing the reported problem. See [help with selections](troubleshooting.md#devices-and-settings).
+
+| Settings tab | What you can change |
+| --- | --- |
+| Speech | Model, language, speed and accuracy, speech backend |
+| Devices | Microphone, camera, resolution and frame rate |
+| Recognition | Vision backend, detection frequencies, participant recognition and match threshold |
+| Storage | Microphone recording, WAV retention, data location and removal of saved profiles |
+
 ### Run a session
 
 1. Get permission from everyone involved. In Windows **Settings → Privacy & security**, allow desktop access to the microphone and, if used, the camera.
-2. Select a microphone, camera and language. **Auto-detect** uses multilingual Whisper. Choose **German** or **English** for a known language, especially for short turns. Disable **Use camera** in settings to run without vision.
-3. **Start preview** opens the camera without a microphone or a saved session. Check lighting, framing and face visibility. Automatic camera selection prefers the integrated device. The default request is 1280 × 720 at 30 FPS. The device may provide a nearby supported mode.
-4. **Start recording** starts transcription. Model verification and warm-up run first. A red indicator shows active recording. The input meter shows the incoming level. By default VoxTrack retains the transcript only. Enable **Keep microphone recording** before starting if you want playback.
+2. Select a microphone, camera and language. **Auto-detect** uses multilingual Whisper. Choose **German** or **English** for a known language, especially for short turns. Select **Camera → Audio only** in Studio to run without vision. The previous camera selection is kept under **Settings → Devices**.
+3. **Start preview** opens the camera without a microphone or a saved session. Check lighting, framing and face visibility. Automatic camera selection prefers the integrated device. The default request is 1280 × 720 at 30 FPS. The device may provide a nearby supported mode. Changing the camera or its format ends a preview. Choose **Start preview** again when you are ready.
+4. **Start recording** starts transcription. Model verification and warm-up run first. A red indicator shows active recording. From another page, click the recording timer to return to Studio. The model, language, microphone and camera shown there stay fixed for that recording. Changes to these preferences in Settings apply to the next session. The input meter shows the incoming level. By default VoxTrack retains the transcript only. Enable **Settings → Storage → Keep microphone recording** before starting if you want playback.
 5. For a temporary label, click the face during recording, enter a name and choose **Use name for this track**. **Keep unnamed** suppresses an incorrect name. Preview and recording have separate track lifetimes. Lost or ambiguous tracks can lose temporary labels.
 6. For a persistent participant, click a clearly visible face, choose a new or existing profile and confirm consent before **Collect four samples**. Stay in view and turn slightly when prompted. Enable **Recognize saved participants** in **Participants** to match enrolled profiles on later appearances. The manager supports rename, additional samples, disabling and deletion.
 7. Open **Performance** to inspect actual backends, latency, throughput and drops. Green indicates speaking, blue indicates a recognized person, gray indicates inactive or unnamed, and orange indicates uncertainty. A simultaneous highlight does not split a shared microphone into individual voice recordings.
@@ -54,7 +69,7 @@ If one language is used throughout, choose it in advance. On a [64-clip sample](
 
 Speech and vision providers are independent. For CPU-only live work try **Tiny** first, then compare Base on your own inputs. The measured Small CPU path can fall far behind. Lowering face detection and active speaker frequency also frees up compute capacity. CPU-safe mode temporarily overrides both provider settings. Restart normally to use the saved choices. Start the next session after changing capture or inference settings.
 
-On the Radeon 860M, check **Performance → Preview · tracking** during speech. If tracking stays below 10 fps while the speech queue is short, try **Settings → Face detection frequency → 15 Hz** for the next session. In [four short trials](../benchmarks/README.md#adjusting-the-face-detection-frequency) this delivered 11.04–12.61 detections per second under load. The default is 12 Hz. Watch the queue and dropped video count. Reduce the frequency if transcription starts falling behind.
+On the Radeon 860M, check **Performance → Preview · tracking** during speech. If tracking stays below 10 fps while the speech queue is short, try **Settings → Recognition → Face detection frequency → 15 Hz** for the next session. In [four short trials](../benchmarks/README.md#adjusting-the-face-detection-frequency) this delivered 11.04–12.61 detections per second under load. The default is 12 Hz. Watch the queue and dropped video count. Reduce the frequency if transcription starts falling behind.
 
 ## Build from source on Windows
 

@@ -317,3 +317,9 @@ See [Windows 0.1.0 verification](#windows-010-verification) for the latest resul
 - Dropdowns track the highlighted device by ID across list updates. The field, menu and model rows tolerate small pointer movements. A quick drag across rows cannot choose the wrong device.
 - Formatting, workspace Clippy with warnings denied and the Vulkan release workspace tests passed. The run covered 100 tests including 17 dropdown tests and skipped eight opt-in scenarios. The Windows selector flow checked changes, save recovery, keyboard input and a separate process reopening the same preferences at 800 × 590 and 1260 × 806.
 - Both window sizes passed the licensed desktop replay including model import, changing preferences during capture, batch speaker correction, consent reset, enrollment and profile deletion. The test uses isolated data. Live hardware still requires a separate check on the target machine.
+
+## Desktop 0.1.1 · 31 December 2026
+
+- Use the actual release position for quick clicks, even when movement arrives in the same frame. Keyboard selection supports words within a model name. An empty Studio offers a direct, optional switch when exactly one speech model is installed and the selected one is missing. Updated the setup guide, troubleshooting, screenshots and package instructions.
+- All 22 menu tests passed, including keyboard-only, touch, device refresh and coalesced events. CPU and Vulkan workspace release runs each passed 105 tests. All eight optional AV scenarios passed separately on Vulkan. Formatting and Clippy with warnings denied passed in both configurations.
+- Windows processes reopened the saved settings at both sizes and in compact CPU-safe mode. The full and compact licensed replay flows confirmed that the installed alternative can be selected without a download. Speaker attribution can still withhold words when only a short interval has enough visual evidence. A separate evaluation is under way.

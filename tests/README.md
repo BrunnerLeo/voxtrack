@@ -34,7 +34,9 @@ Use a dedicated fixture directory. The script checks source hashes, then regener
 
 ## What the tests check
 
-- `-Selectors` runs two separate desktop processes. The first selects devices, a model, language, transcription mode and export format, exercises a late install result and retries a failed save. The second checks the saved choices against the same isolated settings file. The device list is supplied by the test. This mode avoids physical capture, model downloads, and the normal storage folder. Check `reopened/result.json` for `restart_verified`.
+- `-Selectors` runs two separate desktop processes. The first selects microphone, camera, resolution, frame rate, model, language, transcription mode, available backends, detection rates, retention and export format. It exercises trackpad movement, a late install result, a save failure and retry, sidebar shortcuts, a model row and keyboard selection. The second checks the saved choices against the same isolated settings file. The device list is supplied by the test. This mode avoids physical capture, model downloads, and the normal storage folder. Check `reopened/result.json` for `restart_verified`.
+
+- Desktop replay selects an uninstalled model and switches back using the installed alternative without downloading or capturing. It changes language during preview and again during recording, checks that the active session keeps its language, returns via the timer, and corrects speakers through the picker. With `-Profiles`, changing the enrollment target clears consent. Changing camera format in Settings ends preview without creating a session.
 
 - A temporary gallery exercises an explicit consent rejection, four-sample enrollment, additional samples, recognition in a fresh engine, disabled recognition, a different unseen subject, a renamed participant, WAV alignment and deletion. This is a functional test of the matching pipeline. No population error rate follows from a same-source match.
 - The restart control enrolls a participant on the first English excerpt. A fresh test process copies the closed, protected test database into its own temporary directory. It compares a later, non-overlapping excerpt of that person with the other subject in the same frame. The test checks both live identity matches and saved words, clears the gallery copy and runs a new negative preview. The two appearances come from the same source video. Different lighting, days or cameras are outside this control.
@@ -77,7 +79,7 @@ The runner requires observations on both sides, at least one correct label on ea
 
 ## Face detection rate comparison
 
-The `replay` example accepts `VOXTRACK_TEST_DETECTION_HZ` to exercise **Settings → Face detection frequency**. It uses the engine's settings validation and reports `requested_detection_hz` alongside `mean_tracking_fps`. This variable affects the example only. It never writes application preferences. With the variable unset, the example uses the desktop default of 12 Hz.
+The `replay` example accepts `VOXTRACK_TEST_DETECTION_HZ` to exercise **Settings → Recognition → Face detection frequency**. It uses the engine's settings validation and reports `requested_detection_hz` alongside `mean_tracking_fps`. This variable affects the example only. It never writes application preferences. With the variable unset, the example uses the desktop default of 12 Hz.
 
 After preparing the [two-person fixture](#repeated-two-person-session), run four two-minute sessions per input. The order balances which rate goes first. Each run starts a new process and uses the existing 8 Hz reduction under speech pressure.
 

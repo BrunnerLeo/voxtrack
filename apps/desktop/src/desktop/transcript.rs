@@ -148,10 +148,11 @@ enum Action {
     History,
     Storage,
     Setup,
+    UseInstalled(&'static str),
 }
 
 enum Blank {
-    Setup,
+    Setup(Option<&'static catalog::Entry>),
     Ready,
     Listening,
     Loading,
@@ -176,7 +177,8 @@ impl Blank {
             Self::Listening => "Listening for speech…",
             Self::NoSpeech => "No speech captured",
             Self::Ready => "Ready to transcribe",
-            Self::Setup => "Install your speech model",
+            Self::Setup(Some(_)) => "Use an installed model",
+            Self::Setup(None) => "Install your speech model",
         };
         let details = match self {
             Self::Loading => "Recording starts when the models are ready.".to_owned(),
@@ -185,11 +187,24 @@ impl Blank {
             Self::Ready => {
                 "Start recording to see speech, speaker labels and timestamps here.".to_owned()
             }
-            Self::Setup => format!("{model} is selected. Install it once to transcribe offline."),
+            Self::Setup(Some(entry)) => format!(
+                "{model} needs setup. {} is already installed on this computer.",
+                entry.title
+            ),
+            Self::Setup(None) => {
+                format!("{model} is selected. Install it once to transcribe offline.")
+            }
         };
-        let center_y = middle.y - if short { 20. } else { 6. };
+        let center_y = middle.y
+            - if matches!(self, Self::Setup(Some(_))) {
+                27.
+            } else if short {
+                20.
+            } else {
+                6.
+            };
         let primary = match self {
-            Self::Setup => Some((
+            Self::Setup(_) => Some((
                 "setup-review",
                 ic::CUBE,
                 "Review model files",
@@ -249,6 +264,28 @@ impl Blank {
                 && button(ui, p, target, id, symbol, caption, Kind::Subtle).clicked()
             {
                 return Some(action);
+            }
+            if let Self::Setup(Some(entry)) = self {
+                let caption = format!("Use {}", entry.title);
+                let width = (measure(ui, &caption, strong(14.)) + 50.)
+                    .max(target.width())
+                    .min(r.width() - 12.);
+                let alternative =
+                    Rect::from_center_size(target.center() + vec2(0., 44.), vec2(width, 37.));
+                if alternative.bottom() < r.bottom() - 7.
+                    && button(
+                        ui,
+                        p,
+                        alternative,
+                        "use-installed",
+                        ic::CHECK_CIRCLE,
+                        &caption,
+                        Kind::Selected,
+                    )
+                    .clicked()
+                {
+                    return Some(Action::UseInstalled(entry.id.as_str()));
+                }
             }
         }
         None
@@ -320,6 +357,16 @@ impl Desktop {
             .map_or("The speech model", |entry| entry.title.as_str());
         let keep_audio = self.active_settings().keep_audio;
         let history = !self.history.is_empty();
+        // When exactly one alternative is available, offer a direct way back
+        // to it. Never change a model merely because another one is missing.
+        let alternative = if !has_model && !review && !self.inputs_locked() {
+            let mut available = CATALOG
+                .iter()
+                .filter(|e| e.role == "Speech" && self.installed(&e.id));
+            available.next().filter(|_| available.next().is_none())
+        } else {
+            None
+        };
         let waiting = self.run.is_some() && self.monitor.phase == Phase::Loading && !review;
         let key = if review { "review" } else { "live" };
         let doc = if review {
@@ -541,7 +588,7 @@ impl Desktop {
             } else if review || doc.session.is_some() {
                 Blank::NoSpeech
             } else if !has_model {
-                Blank::Setup
+                Blank::Setup(alternative)
             } else {
                 Blank::Ready
             };
@@ -809,6 +856,11 @@ impl Desktop {
         }
         match action {
             Some(Action::Setup) => self.review_setup(),
+            Some(Action::UseInstalled(id)) => {
+                self.cfg.model = id.to_owned();
+                self.model_changed();
+                ui.ctx().request_repaint();
+            }
             Some(Action::Settings) => {
                 self.settings_tab = SettingsTab::Speech;
                 self.set_page(Page::Settings);

@@ -7,12 +7,12 @@ VoxTrack is a native Rust desktop app for local German and English transcription
 ## First session
 
 1. Open `VoxTrack.exe` from the installed or fully extracted application. For a source checkout, follow the [build instructions](docs/setup.md#build-from-source-on-windows).
-2. In **Models**, choose **Whisper Small** and **Set up selected kit**. Review the files, then use **Download models** or **Import folder**. The first download is about 229 MB. Once installed, the models work offline.
-3. Get consent to capture audio and video. Choose the microphone, camera and language. **Start preview** opens the camera only. **Start recording** starts transcription. Audio retention and automatic recognition both start off.
+2. In **Models**, select the **Whisper Small** row and click **Review setup**. Review the files, then use **Download models** or **Import folder**. The first download is about 229 MB. Once installed, the models work offline.
+3. Get consent to capture audio and video. In **Studio**, choose the microphone, camera and language. For voice alone, select **Audio only** under Camera. **Start preview** opens the camera only. **Start recording** starts transcription. Audio retention and automatic recognition both start off.
 4. Click a face to give its current track a label. For future sessions, confirm the participant’s consent, collect four samples and enable **Recognize saved participants**. You can also leave everyone unnamed.
 5. Stop and wait for the last lines to save. Review the speaker labels and text in **History**. Export TXT, Markdown, JSON, CSV, SRT or WebVTT.
 
-[Setup and model management](docs/setup.md) · [Data and privacy](docs/privacy.md) · [Troubleshooting](docs/troubleshooting.md)
+[Studio controls and shortcuts](docs/setup.md#studio-controls) · [Setup and model management](docs/setup.md) · [Data and privacy](docs/privacy.md) · [Troubleshooting](docs/troubleshooting.md)
 
 ## How it works
 

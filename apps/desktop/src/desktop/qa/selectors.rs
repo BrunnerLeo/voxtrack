@@ -365,7 +365,7 @@ impl Desktop {
             }
             59 => {
                 ensure!(egui::Popup::is_any_open(ctx));
-                q.type_text("whisper b");
+                q.type_text("base");
             }
             60 => {
                 for pressed in [true, false] {
