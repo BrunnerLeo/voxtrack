@@ -2,9 +2,19 @@
 
 These are local measurements of VoxTrack 0.1.0. They describe the test machine and the specified inputs. Room acoustics, speaker visibility, input gain, thermal limits, drivers and concurrent work can change the results.
 
-**On the Radeon 860M, start with Whisper Small Q5 in Balanced mode.** Across four short German and English replays the first partial appeared 1.28–1.69 s after capture began and the first line was saved after 3.45–4.03 s. Engine preparation took another 1.65–6.56 s. On CPU alone, try Tiny. The first ten seconds of English speech on Small CPU required 24.11 s of extra work at stop.
+## Results at a glance
 
-The two-hour German replay saved 14,400 words and ended with no audio events or lost speech windows. Face detection averaged **9.83 Hz**, below the 10 Hz target. The p95 word lag reached **5.7 s**. The first saved line took 3.80 s. On 1,509 held-out FLEURS recordings, the word error rate was **18.13% for German** and **9.63% for US English**. This measures read speech. A longer two-person test is pending.
+**Start with Whisper Small Q5, Balanced and automatic providers on the Radeon 860M.** Across four short German and English replays the first partial appeared 1.28–1.69 s after capture began and the first line was saved after 3.45–4.03 s. Engine preparation took another 1.65–6.56 s. On CPU alone, try Tiny. Small on CPU took 24.11 s after the English input ended to finish queued work.
+
+| Test | Measured result |
+| --- | --- |
+| Held-out FLEURS read speech | 18.13% German and 9.63% US English word error rate, with automatic language selection |
+| Two hours, one person, Balanced, detection set to 12 Hz | 14,400 saved words, 9.83 tracking calls/s and 5.7 s p95 word lag |
+| Two hours, two people, Low latency, detection set to 15 Hz | 22,126 saved words, 10.92 tracking calls/s and 4.5 s p95 word lag |
+| Speaker labels, two-person replay | 18,190 of 20,727 words in stable intervals on the expected side, 2,537 withheld, none on the wrong side. |
+| Native rendering and capture | 119.66 or more repaints/s in three UI runs. A separate brief physical check delivered 30.10 FPS and reported one microphone event. |
+
+Both two-hour replays ended with empty speech queues and no audio or final-window losses. These loops used repeated licensed videos. They did not exercise a live webcam or microphone for two hours. Active speaker labels remain suggestions. In the challenging two-moving-face controls the system sometimes withheld every label.
 
 ## Test environment
 
@@ -13,7 +23,9 @@ The two-hour German replay saved 14,400 words and ended with no audio events or 
 - Benchmarks ran sequentially without other VoxTrack inference jobs during the timing sweep. Ordinary background activity was present. System CPU load includes other processes. A process working set does not include every driver or GPU allocation.
 - Only a short, expressly authorized capture check used the integrated webcam and microphone. It discarded input in memory. All model tests used the [documented licensed and generated inputs](../tests/README.md#inputs-and-credits). No test recording, personal data or transcript text is included with these results.
 
-The Windows packages, standard tests, native QA and scene checks used [revision 3e1e2bc](https://github.com/BrunnerLeo/voxtrack/tree/3e1e2bcd4bd1394280b0007647f808a5d35d2dc6). The speech timings, short model replays, one-person endurance run and held-out speech tests used [8ce7800](https://github.com/BrunnerLeo/voxtrack/tree/8ce7800f4a85bfaab46288b3fafc7580a5b0b4da), which adds measurement code and reuses an existing build shell. Application code and dependency versions are identical. The tracking-rate trials use a [later benchmark](https://github.com/BrunnerLeo/voxtrack/tree/11067140252d62e2c071ec3bb5436e72f823d898) that exposes the existing face detection setting. The earlier development mode comparison used [10d2bc9](https://github.com/BrunnerLeo/voxtrack/tree/10d2bc97d223719b377a3dce1e2ec09b1d1e95cd). Its Balanced run was recorded with a modified worktree. The later model comparison repeats that configuration in the clean 8ce7800 checkout. Hardware capture, desktop QA, model timings and engine replay are separate experiments. The [one-person replay checkpoints](endurance-minutes.csv) contain aggregate data only.
+The Windows packages, standard tests, native QA and scene checks used [revision 3e1e2bc](https://github.com/BrunnerLeo/voxtrack/tree/3e1e2bcd4bd1394280b0007647f808a5d35d2dc6). The speech timings, short model replays, one-person endurance run and held-out speech tests used [8ce7800](https://github.com/BrunnerLeo/voxtrack/tree/8ce7800f4a85bfaab46288b3fafc7580a5b0b4da), which adds measurement code and reuses an existing build shell. Application code and dependency versions are identical. The tracking-rate trials and the two-person endurance run use a [later benchmark](https://github.com/BrunnerLeo/voxtrack/tree/11067140252d62e2c071ec3bb5436e72f823d898) that exposes the existing face detection setting. The earlier development mode comparison used [10d2bc9](https://github.com/BrunnerLeo/voxtrack/tree/10d2bc97d223719b377a3dce1e2ec09b1d1e95cd). Its Balanced run was recorded with a modified worktree. The later model comparison repeats that configuration in the clean 8ce7800 checkout. Hardware capture, desktop QA, model timings and engine replay are separate experiments. The [measurements](windows-0.1.0.json), [one-person checkpoints](endurance-minutes.csv) and [two-person checkpoints](meeting-minutes.csv) contain aggregate data only.
+
+For a quick consistency check after cloning, run `pwsh -NoProfile -File .\benchmarks\check-report.ps1` from the repository root. The [checker](check-report.ps1) reads the published counts, checkpoint tables and word error rates without loading models or opening devices. It does not rerun inference.
 
 ## What the numbers mean
 
@@ -261,6 +273,46 @@ All eight runs delivered the full inputs. No audio or final speech windows were 
 
 The 15 Hz setting exceeded 10 completed detections/s in all four trials. The 12 Hz setting did so once. On two-person inputs the trials at 12 Hz placed 298 and 283 words on the correct side. At 15 Hz those counts were 295 and 291. No stable words were assigned to the wrong side in any of these four runs. More frequent detection did not guarantee more labels. For similar loads on this Radeon, try 15 Hz and check the queue and skips. The default stays at 12 Hz. See the [reproduction steps](../tests/README.md#face-detection-rate-comparison).
 
+## Two people over 120 minutes
+
+The separate [two-person load test](../tests/README.md#repeated-two-person-session) used the same application code with additional [measurement code](https://github.com/BrunnerLeo/voxtrack/tree/2b3c4dd2290f70f1950242f2f39866f56a7ab9f2). Each minute alternated 48 seconds of English speech on the left and ten seconds of German on the right with one-second pauses. The test held the listener’s tile still. It used Small Q5 in **Low latency** mode, automatic language selection, Radeon Vulkan, DirectML and a **15 Hz face detection request**. It used temporary track numbers, with no enrolled profiles, audio retention or live hardware.
+
+| Stable turn | Words | Correct tile | Wrong tile | Crossed tiles | Unseen | Withheld | Minutes with a correct label |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| English on the left | 17,326 | 15,458 | 0 | 0 | 0 | 1,868 | 120 / 120 |
+| German on the right | 3,401 | 2,732 | 0 | 0 | 0 | 669 | 120 / 120 |
+
+The scorer excluded 1,399 words around the starts, switches and pauses. Of 20,727 words in stable intervals, 18,190 (87.76%) had the expected track and 2,537 (12.24%) had no assigned track. The English turn had 89.22% coverage and the German turn had 80.33%. The speaker was correctly labeled at least once on each side in all 120 minutes. Both tiles had a track in 214,927 of 214,928 recording polls. Neither of the two temporary IDs appeared on the opposite side.
+
+These counts describe the saved words. They exclude missed words and say nothing about speaker coverage during the transition intervals. This controlled test repeats the same two turns. In the [competing-mouth controls](#two-moving-faces-one-audible-voice) with a moving listener, coverage could fall to zero.
+
+| Two-hour session | Result |
+| --- | ---: |
+| Real-time capture / total wall time | 7200.012 s / 7203.624 s |
+| Preparation / first partial / first saved line | 2.328 s / 1.314 s / 3.253 s |
+| Median / p95 word lag, upper bounds | 2.9 s / 4.5 s |
+| Maximum word lag / drain at stop | 6.037 s / 1.280 s |
+| Audio blocks / video frames | 450,000 / 180,000 |
+| Mean camera delivery / tracking | 25.00 / 10.92 Hz |
+| AV windows / skipped video frames or jobs | 50,230 / 17 |
+| Audio events / lost finals | 0 / 0 |
+| Mean sampled queue / peak / final | 0.552 / 2 / 0 |
+| Whisper calls / merged jobs | 4,980 / 0 |
+| Total decode time / session duration | 5352.5 s / 0.743× |
+| Committed segments / words / words with a track | 5,333 / 22,126 / 19,455 |
+| Mean system CPU / estimated process use | 79.08% / 0.35 logical cores |
+| Process working set at 1 min / last sample / peak | 302 / 324 / 326 MiB |
+
+The 15 Hz request yielded 10.92 completed detection calls per second on average, above the 10 Hz target. The speech queue drained without losing any audio blocks or final windows. Reopening the database reproduced all 5,333 segments exactly. The working set ranged from 302 to 324 MiB across 125 checkpoints from the first minute onward. Its fitted slope from ten minutes onward was 9.29 MiB/h. This includes the growing transcript and other process allocations.
+
+## Latency and memory over time
+
+![Cumulative word lag at the 95th percentile and process working set during two hours of one-person and two-person replay](replay-trends.png)
+
+The chart uses separate vertical scales for time and memory. In the two-person run the working set rose from 312 MiB at minute 100 to 324 MiB at minute 101, with no change in p95 delay between those checkpoints. The measurements do not identify which allocation caused the increase.
+
+The [chart generator](plot.ps1) reads completed benchmark runs and exports aggregate records at approximately one-minute intervals. The horizontal axis uses the session clock. Each p95 includes words saved since the start. The working set shows resident process memory at the checkpoint. A brief spike can fall between samples. Checkpoints fall close to the same point in each repeat. Use the full-run means from roughly one-second samples for camera and detection throughput. The engine can lower detection from the requested 12 or 15 Hz to 8 Hz for 2.5 s when speech inference needs headroom. These runs differ in speech density, recognition settings, detection frequency and the number of people in view. Their difference cannot be attributed to any one of those factors.
+
 ## Reproduce the measurements
 
 On the target Windows computer, prepare the [build environment](../docs/setup.md#build-from-source-on-windows), [fixtures](../tests/README.md) and selected weights. The timing sweep needs all five speech weights. Each run creates a new measurement folder and rejects an existing path. The default is a unique directory in the Windows temporary folder. Use an absolute `-Output` path for a durable copy. No microphone or camera is opened. Do not mix other intensive jobs into a comparison run.
@@ -303,6 +355,7 @@ try {
 } finally {
     $env:VOXTRACK_TEST_DETECTION_HZ = $previous
 }
+.\benchmarks\plot.ps1 -Endurance "$report\solo" -Meeting "$report\pair" -Output "$report\plots"
 ```
 
 The [runner](run.ps1) builds the examples with the locked Rust dependencies, saves standard output and diagnostics separately and checks counts, providers and exit status. `-SkipBuild` reuses existing example executables. Use it only with a matching build. An interrupted run has no `finished` field in `run.json`. A partial checkpoint log is insufficient for endurance acceptance. `-Suite Vision` runs just the provider comparisons. `-Suite Replay` runs German then English. `-Mode` selects an ASR setting for replay and corpus runs. `-Split` applies to corpus scoring. See [the test guide](../tests/README.md#speech-accuracy-controls) for the calculation and corpus preparation. Hardware capture and UI automation are separate opt-in tests.

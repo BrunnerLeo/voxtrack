@@ -25,7 +25,9 @@ VoxTrack is a native Rust desktop app for local German and English transcription
 
 On a ThinkPad P14s Gen 6 with Radeon 860M, **Whisper Small Q5 in Balanced mode** took 1.65–6.56 seconds to prepare across four ten-second replays. The first partial appeared 1.28–1.69 seconds after capture began and the first line was saved after 3.45–4.03 seconds. Word error rates on 1,509 held-out read-speech recordings were 18.13% for German and 9.63% for US English. Compare [live latency](benchmarks/README.md#live-latency-by-model) and [word error rates](benchmarks/README.md#model-choice-on-the-development-sample) before choosing a larger model.
 
-The two-hour German replay averaged 9.83 detections per second at the default 12 Hz setting. If tracking falls below 10 fps, see the [15 Hz comparison](benchmarks/README.md#adjusting-the-face-detection-frequency). The [benchmark report](benchmarks/README.md) and [test guide](tests/README.md) explain the measurements and their limits. Speakers can be missed or mislabeled, especially when two mouths move at once. Review names and words before sharing a transcript.
+Both [two-hour replays](benchmarks/README.md#latency-and-memory-over-time) completed with no lost audio or final speech windows. The German replay averaged 9.83 detections/s with the default 12 Hz request. A [bilingual test with two visible speakers](benchmarks/README.md#two-people-over-120-minutes) averaged 10.92 detections/s in Low latency mode with a 15 Hz request. If tracking falls below 10 fps, see the [frequency comparison](benchmarks/README.md#adjusting-the-face-detection-frequency).
+
+Both tests used repeated licensed media. The [benchmark report](benchmarks/README.md) and [test guide](tests/README.md) explain the measurements and their limits. Speakers can be missed or mislabeled, especially when two mouths move at once. Review names and words before sharing a transcript.
 
 The Windows build targets an AVX2-capable x64 CPU. It can select Vulkan for Whisper and DirectML for vision independently. CPU fallback is available. Ryzen AI NPU execution is not implemented. Linux is a secondary source-build target.
 

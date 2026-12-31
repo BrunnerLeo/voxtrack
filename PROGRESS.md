@@ -1,5 +1,7 @@
 # VoxTrack progress
 
+See [Windows 0.1.0 verification](#windows-010-verification) for the latest results and open limitations. The notes below follow the implementation in chronological order.
+
 ## Foundation
 
 - Initialized a local Cargo workspace with shared monotonic timestamps, speech words and segments. Selected API-compatible dependencies and verified model sources and published licenses.
@@ -293,3 +295,12 @@
 - All ten additional whole-engine replays completed with full input and no lost speech. The four short Balanced Small runs across both sweeps saved a first line 3.45–4.03 s after capture began. Medium required 5.21–5.23 s and Large v3 Turbo 7.05–7.13 s on the same pair of inputs. Small remains the starting recommendation for live use.
 - The [model comparison](benchmarks/README.md#model-choice-on-the-development-sample) covers 64 development recordings in six configurations. Automatic Small reproduced the earlier edit counts in a clean checkout. Providing the language reduced decode time from 271 to 157 seconds. Turbo had the fewest pooled edits but took longer than the recordings to decode. Only Small was evaluated on the full held-out split.
 - All 84 local documentation links resolved. The reproduction commands parsed successfully. The original 13 package and payload checksums still match. No application code changed. The repeated bilingual two-person session is the remaining load test.
+
+## Windows 0.1.0 verification
+
+- The Windows x64 application, portable archive and MSI are built. Both package extractions passed the launcher and pipeline checks and their 11 payload files matched. All 13 hashes in the local package manifest and all eight model digests were verified again. Source, setup, license and privacy notes, test tools and the [benchmark report](benchmarks/README.md) are in this repository. Generated packages, downloaded models, transcripts and private data stay out of Git.
+- Formatting, Clippy, 83 workspace tests in each Windows CPU and Vulkan configuration, six example tests, eight licensed integration tests and three additional competing-mouth controls passed. Native desktop checks exercised both Vulkan and CPU-safe startup. The Linux CPU build passed a Clippy cross-check. Linux runtime behavior and capture hardware remain unverified there.
+- The [bilingual two-person replay](benchmarks/README.md#two-people-over-120-minutes) completed 120 one-minute cycles in one continuous session. All 450,000 audio blocks and 180,000 video frames arrived. The queue peaked at two and drained in 1.28 s. The engine skipped 17 optional visual frames or jobs, lost no audio or final speech windows and restored all 5,333 saved segments. Low latency mode with a 15 Hz request averaged 10.92 detections/s. P95 word lag was 4.5 s.
+- Of 22,126 words, 1,399 fell near transitions. Of the 20,727 remaining words, 18,190 received the correct speaker track, 2,537 had no assigned track and none were assigned to the opposite tile. This fixture leaves the listener still. Competing mouth movements can cause false highlights or complete abstention. Review automatic speaker labels.
+- The [consistency check](benchmarks/check-report.ps1) passed on 34 engine replays, 20 speech measurements and two sets of 125 checkpoints. It rejected altered word counts, error rates and detection settings. The chart and both checkpoint tables were regenerated from complete sessions and checked against the aggregate logs.
+- The two-hour tests replayed licensed clips. The short integrated microphone check reported one timing or drop event. The default 12 Hz request averaged 9.83 Hz on the German endurance run. Validation on extended, consented live meetings, including device loss and overlapping talk, remains open. The packages are unsigned. Extraction does not verify interactive installation or upgrades. The app uses CPU, Vulkan and DirectML without NPU inference or persistent voice identification.
