@@ -233,6 +233,7 @@ impl Desktop {
                 ensure!(self.page == Page::Studio && self.cfg.light, "Light theme");
                 snapshot!("light");
                 q.click(ctx, "theme")?;
+                q.events.push_back(egui::Event::PointerGone);
                 if q.static_only {
                     q.index = 98;
                 } else {
@@ -249,7 +250,7 @@ impl Desktop {
                 }
             }
             7 => {
-                if self.transfer.is_some() {
+                if self.transfer.is_some() || self.config_dirty.is_some() {
                     return Ok(());
                 }
                 ensure!(self.files.len() == 4, "Offline model installation failed");
@@ -273,9 +274,49 @@ impl Desktop {
                     "Preview opened the microphone or a session"
                 );
                 snapshot!("preview");
+                q.click(ctx, "language")?;
+                q.index = 59;
+            }
+            60 => {
+                ensure!(self.monitor.phase == Phase::Preview && egui::Popup::is_any_open(ctx));
+                q.click(ctx, ("option", "language", 2usize))?;
+            }
+            61 => {
+                ensure!(
+                    self.cfg.language == Language::English
+                        && self.monitor.phase == Phase::Preview
+                        && !self.monitor.mic_ok
+                );
                 q.click(ctx, "record")?;
             }
+            62 => {
+                if !self.recording() || self.monitor.phase != Phase::Recording {
+                    ensure!(
+                        self.run.is_some() || self.pending_record,
+                        "Recording never started"
+                    );
+                    return Ok(());
+                }
+                ensure!(self.active_settings().language == Language::English);
+                q.click(ctx, "settings")?;
+            }
+            63 => {
+                ensure!(self.page == Page::Settings && self.recording());
+                q.click(ctx, "language-setting")?;
+            }
+            64 => q.click(ctx, ("option", "language-setting", 1usize))?,
+            65 => {
+                ensure!(
+                    self.cfg.language == Language::German
+                        && self.active_settings().language == Language::English,
+                    "New preference replaced a live input"
+                );
+                snapshot!("live-settings");
+                q.click(ctx, "return-to-studio")?;
+                q.index = 7;
+            }
             8 => {
+                ensure!(self.page == Page::Studio, "Return to recording");
                 if self.monitor.elapsed < 5400
                     || self.monitor.faces.is_empty()
                     || self.transcript.rows.is_empty()
@@ -367,8 +408,22 @@ impl Desktop {
                     matches!(self.dialog, Some(Dialog::Correct(_))),
                     "Correction action"
                 );
+                q.click(ctx, "speaker-list")?;
+                q.index = 65;
+            }
+            66 => q.click(ctx, ("option", "speaker-list", 2usize))?,
+            67 => {
+                ensure!(
+                    matches!(self.dialog,Some(Dialog::Correct(ref label)) if label=="Off-camera")
+                );
+                q.click(ctx, "speaker-list")?;
+            }
+            68 => q.click(ctx, ("option", "speaker-list", 0usize))?,
+            69 => {
+                ensure!(matches!(self.dialog,Some(Dialog::Correct(ref label)) if label.is_empty()));
                 q.click(ctx, "speaker-name")?;
                 q.type_text("Reviewer");
+                q.index = 18;
             }
             19 => {
                 snapshot!("correction");
@@ -550,7 +605,35 @@ impl Desktop {
                     self.dialog,
                     Some(Dialog::Face { consent: true, .. })
                 ));
+                q.click(ctx, "enroll-target")?;
+                q.index = 69;
+            }
+            70 => q.click(ctx, ("option", "enroll-target", 0usize))?,
+            71 => {
+                ensure!(matches!(
+                    self.dialog,
+                    Some(Dialog::Face {
+                        target: None,
+                        consent: false,
+                        ..
+                    })
+                ));
+                q.click(ctx, "enroll-target")?;
+            }
+            72 => q.click(ctx, ("option", "enroll-target", 1usize))?,
+            73 => {
+                ensure!(
+                    matches!(self.dialog,Some(Dialog::Face { target:Some(id), consent:false, .. }) if id==self.profiles[0].id)
+                );
+                q.click(ctx, "enrollment-consent")?;
+            }
+            74 => {
+                ensure!(matches!(
+                    self.dialog,
+                    Some(Dialog::Face { consent: true, .. })
+                ));
                 q.click(ctx, "confirm")?;
+                q.index = 45;
             }
             46 => {
                 ensure!(self.run.is_some(), "Additional enrollment did not complete");
@@ -559,7 +642,22 @@ impl Desktop {
                 }
                 ensure!(self.profiles.len() == 1 && self.profiles[0].samples.len() == 8);
                 self.toast = None;
-                q.click(ctx, "end-preview")?;
+                q.click(ctx, "configure-inputs")?;
+                q.index = 74;
+            }
+            75 => {
+                ensure!(self.page == Page::Settings && self.settings_tab == SettingsTab::Devices);
+                ensure!(self.monitor.phase == Phase::Preview && !self.monitor.mic_ok);
+                q.click(ctx, "rate")?;
+            }
+            76 => q.click(ctx, ("option", "rate", 1usize))?,
+            77 => {
+                ensure!(self.cfg.camera.fps == 24);
+                ensure!(
+                    self.stopping || self.run.is_none(),
+                    "Changing camera mode kept an old preview live"
+                );
+                q.index = 46;
             }
             47 => {
                 if self.run.is_some() {

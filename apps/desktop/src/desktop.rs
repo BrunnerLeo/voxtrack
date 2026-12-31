@@ -43,6 +43,15 @@ enum Page {
     Settings,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+enum SettingsTab {
+    #[default]
+    Speech,
+    Devices,
+    Recognition,
+    Storage,
+}
+
 pub struct Desktop {
     cfg: Settings,
     cfg_path: PathBuf,
@@ -58,6 +67,8 @@ pub struct Desktop {
     files: Vec<String>,
     cache: Cache,
     run: Option<Engine>,
+    running_settings: Option<Settings>,
+    settings_tab: SettingsTab,
     monitor: Monitor,
     pending_record: bool,
     closing: bool,
@@ -126,6 +137,8 @@ impl Desktop {
             files: vec![],
             cache: Cache::default(),
             run: None,
+            running_settings: None,
+            settings_tab: SettingsTab::default(),
             monitor: Monitor::default(),
             pending_record: false,
             closing: false,
@@ -234,6 +247,10 @@ impl Desktop {
         self.theme.apply(ctx);
         self.dirty();
     }
+    // Preferences can change while a worker is still using the original inputs.
+    fn active_settings(&self) -> &Settings {
+        self.running_settings.as_ref().unwrap_or(&self.cfg)
+    }
     fn recording(&self) -> bool {
         self.run.is_some() && self.monitor.session.is_some()
     }
@@ -271,8 +288,11 @@ impl Desktop {
             settings.speech = Backend::Cpu;
             settings.vision = Backend::Cpu;
         }
-        match Engine::start(settings, record, replay, self.cache.clone()) {
-            Ok(run) => self.run = Some(run),
+        match Engine::start(settings.clone(), record, replay, self.cache.clone()) {
+            Ok(run) => {
+                self.running_settings = Some(settings);
+                self.run = Some(run);
+            }
             Err(e) => self.error(e),
         }
     }
@@ -371,6 +391,7 @@ impl Desktop {
             self.monitor = monitor;
             if done {
                 self.run.take();
+                self.running_settings = None;
                 self.sample_target = None;
                 self.stopping = false;
                 self.camera = None;
@@ -385,6 +406,24 @@ impl Desktop {
                 if self.pending_record && !self.closing {
                     self.pending_record = false;
                     self.start(true);
+                }
+            }
+        }
+        // Studio and Settings share the same camera preferences. End the
+        // old preview on a change and leave opening a device to the user.
+        if self.monitor.phase == Phase::Preview
+            && !self.stopping
+            && let Some(live) = self.running_settings.as_ref()
+        {
+            let a = &live.camera;
+            let b = &self.cfg.camera;
+            if self.cfg.use_camera != live.use_camera
+                || a.id != b.id
+                || (a.width, a.height, a.fps) != (b.width, b.height, b.fps)
+            {
+                self.stop();
+                if self.cfg.use_camera {
+                    self.notify("Camera changed. Start preview to check it.");
                 }
             }
         }

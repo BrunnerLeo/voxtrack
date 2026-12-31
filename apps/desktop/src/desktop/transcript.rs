@@ -116,7 +116,7 @@ impl Transcript {
                 .painter()
                 .layout(
                     s.text.clone(),
-                    regular(15.),
+                    regular(15.5),
                     Color32::WHITE,
                     (width - 99.).max(60.),
                 )
@@ -144,6 +144,158 @@ enum Action {
     Export,
     Jump,
     Audio(bool),
+    Settings,
+    History,
+    Storage,
+    Setup,
+}
+
+enum Blank {
+    Setup,
+    Ready,
+    Listening,
+    Loading,
+    NoSpeech,
+}
+
+impl Blank {
+    fn show(
+        &self,
+        ui: &Ui,
+        p: Theme,
+        r: Rect,
+        model: &str,
+        levels: &[f32],
+        history: bool,
+    ) -> Option<Action> {
+        let short = r.height() < 275.;
+        let small = r.width() < 425.;
+        let middle = r.center();
+        let title = match self {
+            Self::Loading => "Preparing the microphone…",
+            Self::Listening => "Listening for speech…",
+            Self::NoSpeech => "No speech captured",
+            Self::Ready => "Ready to transcribe",
+            Self::Setup => "Install your speech model",
+        };
+        let details = match self {
+            Self::Loading => "Recording starts when the models are ready.".to_owned(),
+            Self::Listening => "The first words will appear here as you speak.".to_owned(),
+            Self::NoSpeech => "This session has no transcript lines.".to_owned(),
+            Self::Ready => {
+                "Start recording to see speech, speaker labels and timestamps here.".to_owned()
+            }
+            Self::Setup => format!("{model} is selected. Install it once to transcribe offline."),
+        };
+        let center_y = middle.y - if short { 20. } else { 6. };
+        let primary = match self {
+            Self::Setup => Some((
+                "setup-review",
+                ic::CUBE,
+                "Review model files",
+                Action::Setup,
+            )),
+            Self::Ready if history => Some((
+                "past-sessions",
+                ic::CLOCK_COUNTER_CLOCKWISE,
+                "Open history",
+                Action::History,
+            )),
+            Self::Ready => Some((
+                "speech-config",
+                ic::FADERS_HORIZONTAL,
+                "Speech settings",
+                Action::Settings,
+            )),
+            _ => None,
+        };
+        let maximum = (r.width() - 46.).clamp(145., 340.);
+        let y = if primary.is_none() {
+            center_y + 17.
+        } else {
+            center_y
+        };
+        if !short {
+            let at = pos2(middle.x, y - 69.);
+            if matches!(self, Self::Listening) {
+                for (i, &sample) in levels.iter().enumerate() {
+                    let x = at.x + (i as f32 - (levels.len() as f32 - 1.) * 0.5) * 5.;
+                    let h = (sample.sqrt() * 94.).clamp(1.5, 35.);
+                    ui.painter()
+                        .rect_filled(rect(x - 1.6, at.y - h, 3.2, h * 2.), 3, p.mint);
+                }
+            } else {
+                document_mark(ui, p, at);
+            }
+        }
+        centered(
+            ui,
+            pos2(middle.x, y),
+            title,
+            strong(if small { 18. } else { 21. }),
+            p.fg,
+        );
+        let mut job = egui::text::LayoutJob::simple(details, regular(14.), p.dim, maximum);
+        job.halign = Align::Center;
+        let galley = ui.painter().layout_job(job);
+        let next = y + 22. + galley.size().y;
+        ui.painter().galley(pos2(middle.x, y + 22.), galley, p.dim);
+        if let Some((id, symbol, caption, action)) = primary {
+            let target = Rect::from_center_size(
+                pos2(middle.x, next + 36.),
+                vec2(if small { 181. } else { 197. }, 37.),
+            );
+            if target.bottom() < r.bottom() - 7.
+                && button(ui, p, target, id, symbol, caption, Kind::Subtle).clicked()
+            {
+                return Some(action);
+            }
+        }
+        None
+    }
+}
+
+// A paper-and-sound mark for the empty document. During listening this is
+// replaced with the recent microphone levels.
+fn document_mark(ui: &Ui, p: Theme, center: Pos2) {
+    let paint = ui.painter();
+    for i in -22_i32..=22 {
+        let n = i.unsigned_abs() as f32;
+        let x = center.x + 5. * i as f32;
+        let h = 1.6 + (1. - n / 23.) * (8. + (1. + (i as f32 * 1.72).cos()) * 12.);
+        paint.rect_filled(
+            rect(x - 1.4, center.y - h, 2.8, h * 2.),
+            2,
+            tint(if i < 0 { p.mint } else { p.blue }, (95. - n * 3.) as u8),
+        );
+    }
+    let sheet = Rect::from_center_size(center, vec2(65., 78.));
+    paint.rect(
+        sheet.translate(vec2(7., -4.)),
+        10,
+        p.surface,
+        Stroke::new(1., p.line),
+        StrokeKind::Inside,
+    );
+    paint.rect(
+        sheet,
+        10,
+        p.high,
+        Stroke::new(1., tint(p.dim, 67)),
+        StrokeKind::Inside,
+    );
+    for i in 0..2 {
+        let y = sheet.top() + 19. + i as f32 * 27.;
+        let ink = if i == 0 { p.mint } else { p.blue };
+        paint.circle_filled(pos2(sheet.left() + 14., y), 3.7, ink);
+        for (dy, length, fg) in [
+            (0., if i == 0 { 21. } else { 27. }, ink),
+            (8., 30., tint(p.dim, 127)),
+            (14., 21., tint(p.dim, 95)),
+        ] {
+            paint.rect_filled(rect(sheet.left() + 24., y + dy - 1.3, length, 2.6), 2, fg);
+        }
+    }
 }
 
 impl Desktop {
@@ -164,6 +316,10 @@ impl Desktop {
             String::new()
         };
         let has_model = self.installed(&self.cfg.model);
+        let name = catalog::entry(&self.cfg.model)
+            .map_or("The speech model", |entry| entry.title.as_str());
+        let keep_audio = self.active_settings().keep_audio;
+        let history = !self.history.is_empty();
         let waiting = self.run.is_some() && self.monitor.phase == Phase::Loading && !review;
         let key = if review { "review" } else { "live" };
         let doc = if review {
@@ -196,33 +352,31 @@ impl Desktop {
         let y = r.top() + 27.;
         let end = r.right() - 15.;
         let mut start = end - 99.;
-        if button(
-            ui,
-            p,
-            rect(start, y - 16., 99., 32.),
-            "export",
-            ic::EXPORT,
-            "Export",
-            if has_rows {
-                Kind::Subtle
-            } else {
-                Kind::Disabled
-            },
-        )
-        .clicked()
+        if has_rows
+            && button(
+                ui,
+                p,
+                rect(start, y - 16., 99., 32.),
+                "export",
+                ic::EXPORT,
+                "Export",
+                Kind::Subtle,
+            )
+            .clicked()
         {
             action = Some(Action::Export);
         }
         start -= 41.;
         let focus = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F));
-        if glyph(
-            ui,
-            p,
-            rect(start, y - 16., 32., 32.),
-            "find",
-            ic::MAGNIFYING_GLASS,
-            "Search transcript (Ctrl+F)",
-        ) || focus
+        if has_rows
+            && (glyph(
+                ui,
+                p,
+                rect(start, y - 16., 32., 32.),
+                "find",
+                ic::MAGNIFYING_GLASS,
+                "Search transcript (Ctrl+F)",
+            ) || focus)
         {
             doc.find = focus || !doc.find;
             if !doc.find {
@@ -261,6 +415,29 @@ impl Desktop {
                     .collect::<Vec<_>>()
                     .join("\n");
                 ui.ctx().copy_text(value);
+            }
+        }
+        if !has_rows && !recording && !review && !waiting {
+            let label = if keep_audio {
+                "Audio + transcript"
+            } else {
+                "Transcript only"
+            };
+            let w = measure(ui, label, regular(12.5)) + 32.;
+            let info = rect(end - w, y - 14., w, 28.);
+            if button(
+                ui,
+                p,
+                info,
+                "recording-storage",
+                ic::LOCK_SIMPLE,
+                label,
+                Kind::Plain,
+            )
+            .on_hover_text("Change what is saved in Storage settings")
+            .clicked()
+            {
+                action = Some(Action::Storage);
             }
         }
         let mut top = r.top() + 54.;
@@ -314,7 +491,7 @@ impl Desktop {
                 p.mint,
             );
             if doc.selected.len() == 1
-                && r.width() > 380.
+                && r.width() > 353.
                 && button(
                     ui,
                     p,
@@ -344,60 +521,33 @@ impl Desktop {
             top += 44.;
         }
 
-        let bottom = r.bottom() - if playable { 58. } else { 42. };
+        let show_footer = playable || has_rows || recording || review;
+        let bottom = r.bottom()
+            - if playable {
+                58.
+            } else if show_footer {
+                42.
+            } else {
+                1.
+            };
         let viewport = rect(r.left() + 1., top + 1., r.width() - 2., bottom - top - 2.);
         let width = viewport.width() - 6.;
         doc.sync_layout(ui, width);
         if !has_rows && partial.is_empty() {
-            let mid = viewport.center();
-            let short = viewport.height() < 240.;
-            if !short {
-                let center = mid - vec2(0., 57.);
-                // Decorative waveform mark, separate from the live input meter.
-                ui.painter().circle_filled(center, 35., tint(p.mint, 16));
-                ui.painter()
-                    .circle_stroke(center, 35., Stroke::new(1., tint(p.mint, 29)));
-                for (i, h) in [5., 10., 6., 17., 10., 14., 6.].iter().enumerate() {
-                    let x = center.x + (i as f32 - 3.) * 5.2;
-                    ui.painter().rect_filled(
-                        rect(x - 1.6, center.y - h, 3.2, h * 2.),
-                        3,
-                        if recording { p.mint } else { tint(p.mint, 177) },
-                    );
-                }
-            }
-            let title = if waiting {
-                "Warming up models…"
+            let state = if waiting {
+                Blank::Loading
             } else if recording {
-                "Listening for speech…"
-            } else if review {
-                "No speech captured"
-            } else {
-                "Your transcript will appear here"
-            };
-            centered(ui, mid + vec2(0., 4.), title, strong(16.), p.fg);
-            let detail = if waiting {
-                "Recording will begin when the models are ready."
-            } else if recording {
-                "Recognized words will appear as you speak."
-            } else if review {
-                "There are no transcript segments in this session."
+                Blank::Listening
+            } else if review || doc.session.is_some() {
+                Blank::NoSpeech
             } else if !has_model {
-                "Install a speech model to start transcribing locally."
+                Blank::Setup
             } else {
-                "Start recording to capture speech and speaker labels."
+                Blank::Ready
             };
-            let galley = ui.painter().layout(
-                detail.into(),
-                regular(13.5),
-                p.muted,
-                (viewport.width() - 45.).min(380.),
-            );
-            ui.painter().galley(
-                pos2(mid.x - galley.size().x / 2., mid.y + 24.),
-                galley,
-                p.muted,
-            );
+            if let Some(event) = state.show(ui, p, viewport, name, &self.active_input, history) {
+                action = Some(event);
+            }
         } else if doc.layout.entries.is_empty() && (partial.is_empty() || !doc.query.is_empty()) {
             centered(
                 ui,
@@ -423,7 +573,7 @@ impl Desktop {
             } else {
                 Some(
                     ui.painter()
-                        .layout(partial, regular(15.), p.dim, (width - 99.).max(60.)),
+                        .layout(partial, regular(15.5), p.dim, (width - 99.).max(60.)),
                 )
             };
             scroll.show_viewport(&mut list, |ui, view| {
@@ -495,7 +645,7 @@ impl Desktop {
                     let right = row.right() - 13.;
                     let jump = rect(right - 84., at_y - 12., 82., 24.);
                     let name = rect(x, at_y - 12., jump.left() - x - 4., 24.);
-                    single(ui, name, &s.speaker.name, strong(13.5), tag);
+                    single(ui, name, &s.speaker.name, strong(14.), tag);
                     let clock_hit = hit(ui, jump, ("at", idx));
                     centered(
                         ui,
@@ -516,7 +666,7 @@ impl Desktop {
                     }
                     let galley = ui.painter().layout(
                         s.text.clone(),
-                        regular(15.),
+                        regular(15.5),
                         p.fg,
                         (width - 99.).max(60.),
                     );
@@ -561,7 +711,9 @@ impl Desktop {
             });
         }
         let footer = rect(r.left() + 1., bottom, r.width() - 2., r.bottom() - bottom);
-        hline(ui, footer, bottom, p.line);
+        if show_footer {
+            hline(ui, footer, bottom, p.line);
+        }
         let cy = footer.center().y;
         if playable {
             let symbol = if doc.playing() { ic::PAUSE } else { ic::PLAY };
@@ -609,15 +761,19 @@ impl Desktop {
                 mono(12.),
                 p.dim,
             );
-        } else {
+        } else if show_footer {
             let message = if !doc.query.is_empty() {
                 format!("{} matches", doc.layout.entries.len())
             } else if has_rows {
-                format!("{} segments", doc.rows.len())
+                format!(
+                    "{} {}",
+                    doc.rows.len(),
+                    if doc.rows.len() == 1 { "line" } else { "lines" }
+                )
             } else if recording {
                 "Listening".into()
             } else {
-                "0 segments".into()
+                "Local transcript".into()
             };
             text(
                 ui,
@@ -630,7 +786,7 @@ impl Desktop {
                 "Saving locally"
             } else if has_rows {
                 "Saved locally"
-            } else if self.cfg.keep_audio {
+            } else if keep_audio {
                 "Audio + transcript"
             } else {
                 "Transcript only"
@@ -652,6 +808,16 @@ impl Desktop {
             );
         }
         match action {
+            Some(Action::Setup) => self.review_setup(),
+            Some(Action::Settings) => {
+                self.settings_tab = SettingsTab::Speech;
+                self.set_page(Page::Settings);
+            }
+            Some(Action::Storage) => {
+                self.settings_tab = SettingsTab::Storage;
+                self.set_page(Page::Settings);
+            }
+            Some(Action::History) => self.set_page(Page::History),
             Some(Action::Export) => self.dialog = Some(Dialog::Export(Format::Text)),
             Some(Action::Edit) => {
                 if let Some(&idx) = doc.selected.first() {

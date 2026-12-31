@@ -7,49 +7,110 @@ const ROW: f32 = 36.;
 
 #[derive(Clone)]
 struct Menu<T> {
-    cursor: usize,
+    cursor: T,
     pressed: Option<(T, Pos2)>,
     search: String,
     typed_at: f64,
 }
 
-impl<T: PartialEq> Menu<T> {
+impl<T: PartialEq + Clone> Menu<T> {
     fn navigate(&mut self, ui: &Ui, options: &[(T, String)]) -> bool {
+        let current = options.iter().position(|(key, _)| *key == self.cursor);
         let last = options.len() - 1;
-        self.cursor = self.cursor.min(last);
-        ui.input(|input| {
-            let key = |k| input.key_pressed(k);
-            if key(Key::Home) {
-                self.cursor = 0;
-            } else if key(Key::End) {
-                self.cursor = last;
-            } else if key(Key::ArrowDown) {
-                self.cursor = (self.cursor + 1).min(last);
-            } else if key(Key::ArrowUp) {
-                self.cursor = self.cursor.saturating_sub(1);
-            } else if let Some(typed) = input.events.iter().find_map(|e| match e {
-                egui::Event::Text(s) if !s.trim().is_empty() => Some(s),
-                _ => None,
-            }) {
-                if input.time - self.typed_at > 0.8 {
-                    self.search.clear();
-                }
-                self.typed_at = input.time;
-                self.search.push_str(&typed.to_lowercase());
-                if let Some(i) = options
-                    .iter()
-                    .position(|(_, label)| label.to_lowercase().starts_with(&self.search))
-                {
-                    self.cursor = i;
-                }
-                return true;
+        let next = ui.input(|input| {
+            if input.key_pressed(Key::Home) {
+                Some(0)
+            } else if input.key_pressed(Key::End) {
+                Some(last)
+            } else if input.key_pressed(Key::ArrowDown) {
+                Some(current.map_or(0, |i| (i + 1).min(last)))
+            } else if input.key_pressed(Key::ArrowUp) {
+                Some(current.map_or(last, |i| i.saturating_sub(1)))
             } else {
-                return false;
+                None
             }
+        });
+        if let Some(i) = next {
             self.search.clear();
-            true
-        })
+            self.cursor = options[i].0.clone();
+            return true;
+        }
+        let typed = ui.input(|input| {
+            let mut changed = false;
+            for e in &input.events {
+                if let egui::Event::Text(s) = e
+                    && !s.trim().is_empty()
+                {
+                    if input.time - self.typed_at > 0.8 {
+                        self.search.clear();
+                    }
+                    self.typed_at = input.time;
+                    self.search.push_str(&s.to_lowercase());
+                    changed = true;
+                }
+            }
+            changed
+        });
+        if typed
+            && let Some((key, _)) = options
+                .iter()
+                .find(|(_, label)| label.to_lowercase().starts_with(&self.search))
+        {
+            self.cursor = key.clone();
+            return true;
+        }
+        false
     }
+}
+
+// Read the position from the actual event. A busy renderer can receive
+// press, movement and release all in one frame at different coordinates.
+fn pressed_at(ctx: &Context) -> Option<Pos2> {
+    ctx.input(|i| {
+        i.events.iter().rev().find_map(|e| match e {
+            egui::Event::PointerButton {
+                pressed: true,
+                button: egui::PointerButton::Primary,
+                pos,
+                ..
+            } => Some(*pos),
+            _ => None,
+        })
+    })
+}
+fn near(origin: Pos2, pos: Pos2) -> bool {
+    (pos.x - origin.x).abs() <= 32. && (pos.y - origin.y).abs() <= 9.
+}
+
+/// A whole field or model row should tolerate the same small movement as
+/// its options. Reject releases outside the original visible target.
+pub fn choice_clicked(field: &Response) -> bool {
+    if !field.enabled() {
+        return false;
+    }
+    let ctx = &field.ctx;
+    let id = field.id.with("choice-press");
+    if let Some(pos) = pressed_at(ctx) {
+        if field.contains_pointer() && field.interact_rect.contains(pos) {
+            ctx.data_mut(|d| d.insert_temp(id, pos));
+        } else {
+            ctx.data_mut(|d| d.remove::<Pos2>(id));
+        }
+    }
+    let release = ctx.input(|i| i.pointer.primary_released());
+    if !release {
+        return field.clicked();
+    }
+    let origin = ctx.data_mut(|d| {
+        let p = d.get_temp::<Pos2>(id);
+        d.remove::<Pos2>(id);
+        p
+    });
+    let pos = ctx.input(|i| i.pointer.interact_pos());
+    field.contains_pointer()
+        && origin
+            .zip(pos)
+            .is_some_and(|(down, up)| field.interact_rect.contains(up) && near(down, up))
 }
 
 // Duplicate Windows device names still have distinct stable identifiers.
@@ -80,13 +141,17 @@ pub fn select<T: PartialEq + Clone + Send + Sync + 'static>(
     let selected = options.iter().position(|(key, _)| key == value);
     let accent = ui.visuals().selection.stroke.color;
     let enabled = field.enabled() && !options.is_empty() && ui.is_rect_visible(r);
-    let cancel = ctx.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Tab));
+    let cancel = was_open
+        && ctx
+            .input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape) || i.key_pressed(Key::Tab));
+    let activated = choice_clicked(&field);
     let open_key = field.has_focus() && ctx.input(|i| i.key_pressed(Key::ArrowDown));
-    if !enabled || cancel || (was_open && field.clicked_by(egui::PointerButton::Primary)) {
+    if !enabled || cancel || (was_open && activated && ctx.input(|i| i.pointer.primary_released()))
+    {
         if was_open {
             Popup::close_id(&ctx, popup);
         }
-    } else if !was_open && (field.clicked() || open_key) {
+    } else if !was_open && (activated || open_key) {
         Popup::open_id(&ctx, popup);
         field.request_focus();
     }
@@ -99,7 +164,7 @@ pub fn select<T: PartialEq + Clone + Send + Sync + 'static>(
             None
         }
         .unwrap_or_else(|| Menu {
-            cursor: selected.unwrap_or(0),
+            cursor: options[selected.unwrap_or(0)].0.clone(),
             pressed: None,
             search: String::new(),
             typed_at: 0.,
@@ -120,16 +185,15 @@ pub fn select<T: PartialEq + Clone + Send + Sync + 'static>(
                     || i.consume_key(Modifiers::NONE, Key::Space)
             })
         {
-            choice = Some(menu.cursor);
+            choice = options.iter().position(|(key, _)| *key == menu.cursor);
+            if choice.is_none() {
+                Popup::close_id(&ctx, popup);
+            }
         }
-        let (press, release, pointer) = ctx.input(|i| {
-            (
-                i.pointer.primary_pressed(),
-                i.pointer.primary_released(),
-                i.pointer.interact_pos(),
-            )
-        });
-        if press {
+        let origin = pressed_at(&ctx);
+        let (release, pointer) =
+            ctx.input(|i| (i.pointer.primary_released(), i.pointer.interact_pos()));
+        if origin.is_some() {
             menu.pressed = None;
         }
         let bounds = ctx.content_rect();
@@ -166,9 +230,9 @@ pub fn select<T: PartialEq + Clone + Send + Sync + 'static>(
                             let inside = item.contains_pointer()
                                 && pointer
                                     .is_some_and(|pos| row.intersect(ui.clip_rect()).contains(pos));
-                            if press
-                                && inside
-                                && let Some(pos) = pointer
+                            if inside
+                                && let Some(pos) = origin
+                                && item.interact_rect.contains(pos)
                             {
                                 menu.pressed = Some((key.clone(), pos));
                             }
@@ -178,17 +242,13 @@ pub fn select<T: PartialEq + Clone + Send + Sync + 'static>(
                             let released = release
                                 && inside
                                 && menu.pressed.as_ref().is_some_and(|(down, origin)| {
-                                    down == key
-                                        && pointer.is_some_and(|pos| {
-                                            (pos.x - origin.x).abs() <= 32.
-                                                && (pos.y - origin.y).abs() <= 9.
-                                        })
+                                    down == key && pointer.is_some_and(|pos| near(*origin, pos))
                                 });
                             if released || (item.clicked() && !release && !moved) {
                                 choice = Some(i);
                             }
                             let active = selected == Some(i);
-                            let cursor = menu.cursor == i;
+                            let cursor = menu.cursor == *key;
                             if (!was_open || moved) && cursor {
                                 item.scroll_to_me(None);
                             }

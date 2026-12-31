@@ -36,16 +36,16 @@ impl Theme {
         let c = |dark, day| color(if light { day } else { dark });
         Self {
             light,
-            bg: c(0x0d1117, 0xf1f4f6),
-            panel: c(0x151b23, 0xffffff),
-            surface: c(0x1d2530, 0xf3f6f9),
-            high: c(0x273342, 0xe6edf1),
-            line: c(0x2a3440, 0xdbe3e9),
-            fg: c(0xeef3f7, 0x141d2a),
-            dim: c(0xb1becc, 0x4a5d6e),
-            muted: c(0x8c9aaa, 0x5d6d7f),
-            mint: c(0x63e6c1, 0x087b64),
-            on_mint: c(0x0b3028, 0xffffff),
+            bg: c(0x0e1117, 0xf3f5f8),
+            panel: c(0x171c24, 0xffffff),
+            surface: c(0x202731, 0xf7f9fb),
+            high: c(0x2a3442, 0xeaf0f4),
+            line: c(0x303946, 0xd7e0e6),
+            fg: c(0xf5f7fb, 0x172231),
+            dim: c(0xbac6d5, 0x41536a),
+            muted: c(0x98a7bc, 0x586b80),
+            mint: c(0x62e3c4, 0x00775f),
+            on_mint: c(0x082b26, 0xffffff),
             orange: c(0xffb875, 0xae5a08),
             red: c(0xff7c84, 0xc43243),
             blue: c(0x81b8ff, 0x2165c6),
@@ -240,6 +240,9 @@ pub fn button(
     } else {
         hit(ui, r, id)
     };
+    if !label.is_empty() {
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !disabled, label));
+    }
     let active = response.hovered() || response.has_focus();
     let (mut bg, fg, stroke) = match kind {
         Kind::Primary => (p.mint, p.on_mint, Color32::TRANSPARENT),
@@ -323,8 +326,11 @@ pub fn toggle(
     id: impl Hash + std::fmt::Debug,
     enabled: &mut bool,
 ) -> bool {
-    let hit = hit(ui, r, id);
+    let hit = hit(ui, r, &id);
     let clicked = hit.clicked();
+    hit.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Switch, true, *enabled, format!("{id:?}"))
+    });
     if clicked {
         *enabled = !*enabled;
     }
@@ -346,7 +352,7 @@ pub fn toggle(
 }
 
 mod selector;
-pub use selector::select;
+pub use selector::{choice_clicked, select};
 
 pub fn edit(
     ui: &mut Ui,
@@ -396,7 +402,7 @@ pub fn section_title(ui: &Ui, p: Theme, r: Rect, glyph: &str, title: &str) {
         ui,
         pos2(r.left() + 48., r.top() + 27.),
         title,
-        strong(15.),
+        strong(16.),
         p.fg,
     );
 }

@@ -312,3 +312,55 @@ fn missing_device_is_never_silently_substituted() {
     assert_eq!((s.value, s.changes), (52, 0));
     assert!(!egui::Popup::is_any_open(&s.ctx));
 }
+
+#[test]
+fn field_accepts_the_same_trackpad_motion_as_a_choice() {
+    let mut s = Screen::new(rect(10., 10., 300., 35.), false);
+    let pos = s.field.center();
+    s.pass(vec![Event::PointerMoved(pos), click_event(pos, true)]);
+    let end = pos + vec2(12., 2.);
+    s.pass(vec![Event::PointerMoved(end)]);
+    s.pass(vec![click_event(end, false)]);
+    s.settle();
+    assert!(egui::Popup::is_any_open(&s.ctx));
+    s.click(s.option(1).center());
+    assert_eq!((s.value, s.changes), (1, 1));
+}
+
+#[test]
+fn a_refresh_preserves_the_highlighted_key_instead_of_its_old_position() {
+    let mut s = Screen::new(rect(10., 10., 300., 35.), false);
+    s.open();
+    s.key(Key::ArrowDown);
+    s.options.swap(1, 2);
+    s.settle();
+    s.key(Key::Enter);
+    assert_eq!((s.value, s.changes), (1, 1));
+}
+
+#[test]
+fn a_removed_keyboard_target_cannot_select_an_unrelated_device() {
+    let mut s = Screen::new(rect(10., 10., 300., 35.), false);
+    s.open();
+    s.key(Key::ArrowDown);
+    s.options.remove(1);
+    s.settle();
+    s.key(Key::Enter);
+    assert_eq!((s.value, s.changes), (0, 0));
+}
+
+#[test]
+fn rapid_press_and_release_on_different_rows_never_commits() {
+    let mut s = Screen::new(rect(10., 10., 300., 35.), false);
+    s.open();
+    let a = s.option(1).center();
+    let b = s.option(2).center();
+    s.pass(vec![
+        Event::PointerMoved(a),
+        click_event(a, true),
+        Event::PointerMoved(b),
+        click_event(b, false),
+    ]);
+    s.settle();
+    assert_eq!((s.value, s.changes), (0, 0));
+}
