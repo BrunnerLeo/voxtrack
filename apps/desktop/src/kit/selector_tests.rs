@@ -10,6 +10,7 @@ struct Screen {
     changes: usize,
     options: Vec<(usize, String)>,
     modal: bool,
+    picker: bool,
 }
 
 impl Screen {
@@ -21,6 +22,7 @@ impl Screen {
             ctx,
             field,
             modal,
+            picker: false,
             time: 0.,
             value: 0,
             changes: 0,
@@ -49,12 +51,13 @@ impl Screen {
                     self.field = section(ui, 36.);
                     ui.add_space(60.);
                 }
-                if select(
+                let draw = if self.picker { select_button } else { select };
+                if draw(
                     ui,
                     Theme::new(false),
                     self.field,
                     "test",
-                    "",
+                    if self.picker { "Choose" } else { "" },
                     &mut self.value,
                     &self.options,
                 ) {
@@ -126,6 +129,25 @@ fn studio_and_modal_choose_a_row_and_close_once() {
         s.click(pos2(s.field.right() - 25., row.center().y));
         assert_eq!((s.value, s.changes), (2, 2), "full row, modal={modal}");
     }
+}
+
+#[test]
+fn picker_accepts_custom_text_and_can_clear_or_replace_it() {
+    let mut s = Screen::new(rect(570., 110., 112., 38.), false);
+    s.picker = true;
+    s.value = 99; // A custom label that is absent from the menu.
+    s.settle();
+    s.open();
+    s.key(Key::Escape);
+    assert_eq!((s.value, s.changes), (99, 0));
+    s.open();
+    s.click(s.option(0).center());
+    assert_eq!((s.value, s.changes), (0, 1));
+    s.open();
+    s.key(Key::End);
+    s.key(Key::Enter);
+    assert_eq!((s.value, s.changes), (2, 2));
+    assert!(!egui::Popup::is_any_open(&s.ctx));
 }
 
 #[test]

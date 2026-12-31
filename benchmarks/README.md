@@ -2,6 +2,25 @@
 
 These local measurements describe the test machine and the specified inputs. Room acoustics, speaker visibility, input gain, thermal limits, drivers and concurrent work can change the results.
 
+## Quiet speech in 0.1.2
+
+In the first comparison, adjusting quiet speech for Light-ASD reduced **Unknown** assignments from 26 to 7 of 85 words. Reversing the order gave 29 and 5 respectively. Each test used the same three ten-second videos. Only the [speaker worker's audio buffer](../docs/architecture.md) changed. The voice gate, probability thresholds and recognition rules were unchanged.
+
+| Audio | Adjustment | English / 38 | German / 20 | Later English / 27 | Visible / 85 | Unknown | Off-camera |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Quiet, first pair | Off | 19 | 15 | 21 | 55 | 26 | 4 |
+| Quiet, first pair | On | 32 | 19 | 26 | 77 | 7 | 1 |
+| Quiet, reverse order | On | 35 | 19 | 26 | 80 | 5 | 0 |
+| Quiet, reverse order | Off | 18 | 15 | 21 | 54 | 29 | 2 |
+| Original level | Off | 30 | 18 | 26 | 74 | 11 | 0 |
+| Original level | On | 36 | 18 | 26 | 80 | 5 | 0 |
+
+The baseline was [89bae42](https://github.com/BrunnerLeo/voxtrack/commit/89bae42b8ea7c1f40ee48465d5a1b5c6b0ff4843). The comparison build added the bounded level adjustment before computing the speaker features. [Replay instructions](../tests/README.md#quiet-speech-comparison) describe the amplitude changes. Whisper Small Q5 ran in Balanced mode with fixed language, Vulkan speech and DirectML vision on the Radeon 860M. Detection was set to 12 Hz and speaker scoring to 10 Hz. No audio or speech windows were dropped in these 18 runs.
+
+Each language column counts words assigned to the visible track. Recognition was off. The two English excerpts feature the same person. Repeated inputs are correlated, system load varied and reducing the level of a clean recording does not reproduce room noise, echo or microphone distortion. The comparison measures speaker assignment on these clips. It cannot establish name accuracy, text accuracy or performance on another recording.
+
+A separate end-to-end control assigned 32 of 35 quiet English words to a visible track. The saved WAV matched all 160,000 input samples. Low-level white noise produced no words or active highlights. The enrolled listener received zero of 40 words across two runs with another person's speech, once at each volume. In the harder two-moving-face control, only 7 of 51 words in the scored intervals were assigned. All seven went to the correct side, but the live display also highlighted the wrong side on 66 polls. Competing motion remains a limitation. Review labels before sharing.
+
 ## Speaker attribution update in 0.1.1
 
 The [licensed replays](../tests/README.md) below used Small Q5, Balanced mode, Vulkan speech and DirectML vision on the Radeon 860M. The direct and additional columns count words on the **same** decode. Additional words needed [nearby speech evidence](../docs/architecture.md). A visible track can be anonymous. None of these counts measure name accuracy or transcription word error rate.

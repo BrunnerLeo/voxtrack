@@ -362,7 +362,7 @@ pub fn toggle(
 }
 
 mod selector;
-pub use selector::{choice_clicked, select};
+pub use selector::{choice_clicked, select, select_button};
 
 pub fn edit(
     ui: &mut Ui,

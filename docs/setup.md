@@ -6,9 +6,9 @@ Use an AVX2-capable x64 computer with an OpenGL-capable display driver. The prim
 
 ### Run a Windows package
 
-- **Installer**. Open `VoxTrack-0.1.1-win-x64.msi`. The per-user installation goes under `%LOCALAPPDATA%\Programs\VoxTrack`. The Start menu includes normal and CPU-safe shortcuts.
+- **Installer**. Open `VoxTrack-0.1.2-win-x64.msi`. The per-user installation goes under `%LOCALAPPDATA%\Programs\VoxTrack`. The Start menu includes normal and CPU-safe shortcuts.
 - **Portable**. Extract the entire ZIP into an application folder you control. Run `VoxTrack.exe`. Keep `VoxTrack-Vulkan.exe` and the supplied DLLs next to it.
-- **Integrity**. This build is unsigned. Compare the SHA-256 of the package against a trusted copy of `SHA256SUMS.txt`. PowerShell can show the digest with `Get-FileHash -Algorithm SHA256 .\VoxTrack-0.1.1-win-x64.msi`. Follow your organization’s software installation policy.
+- **Integrity**. This build is unsigned. Compare the SHA-256 of the package against a trusted copy of `SHA256SUMS.txt`. PowerShell can show the digest with `Get-FileHash -Algorithm SHA256 .\VoxTrack-0.1.2-win-x64.msi`. Follow your organization’s software installation policy.
 - **Data**. Both editions use the current user’s data folder by default. Uninstalling the app leaves that data in place. See [privacy and storage](privacy.md).
 
 The repository contains source and build scripts. Generated packages live under `dist` on the build computer.
@@ -62,7 +62,7 @@ Settings are saved locally. If a preference cannot be written, use **Retry savin
 
 ### Label a single speaker
 
-If one person will speak for the entire recording, choose **One speaker** under the microphone. Type a name or choose one from Participants and click **Use for next recording**. Studio shows **Solo** and the name. Click the **×** beside the name to go back to automatic attribution before starting.
+If one person will speak for the entire recording, choose **One speaker** under the microphone. Type a name. If you have saved participants, **Choose** can fill the field for you. Click **Use for next recording**. Studio shows **Solo** and the name. Click the **×** beside the name to go back to automatic attribution before starting.
 
 This label applies to every word, including interruptions. It works with **Audio only** and clears after one recording. Camera and recognition choices stay as set. To run without camera processing, select **Camera → Audio only**.
 
@@ -70,7 +70,7 @@ This label applies to every word, including interruptions. It works with **Audio
 
 1. Open a transcript in Studio or History and close the search field. Click the **Unknown** count beside the search button. In a narrow panel the button shows a speaker icon and a number.
 2. Check the number of selected lines. This action includes only existing **Unknown** lines. It leaves named, numbered and **Off-camera** lines alone. If the rest of the transcript has just one consistent name, the dialog offers it for your review. If several people spoke, cancel and select only the lines that belong together.
-3. Choose a participant, a name already used in the transcript or type a label. Click **Apply to selection**. The words and timestamps stay intact. Export again if you want a file with the changes.
+3. Edit the label directly or use **Choose** to fill it from your participants or this transcript. **Enter a new label** clears the field. Click **Apply to selection**. The words and timestamps stay intact. Export again if you want a file with the changes.
 
 For a single correction, click the speaker label. To select a range, click the first line’s text and Shift-click the last, then use **Set speaker**. A colored bar connects nearby lines from the same track. Colors repeat, so use the name or number to tell tracks apart. The percentage in **In view** measures speaking activity.
 9. **Export** offers six formats. JSON keeps available word-level timing. Editing line text preserves the line interval and clears its old word timings. Speaker corrections preserve word timings. Review the [privacy implications](privacy.md) before sharing.

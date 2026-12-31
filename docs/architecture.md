@@ -68,6 +68,7 @@ Partial hypotheses use a shorter encoder context. All final decodes keep full co
 [Light-ASD](../crates/active-speaker/src/lib.rs) uses two time-aligned inputs.
 
 - Audio uses 16,240 mono samples, with 15 ms of extra context for the last analysis frame. The MFCC input is 100 frames of 13 coefficients at a 10 ms hop.
+- When at least three 40 ms frames pass the voice gate, the speaker worker measures RMS on voiced frames. In the range from 0.0001 up to 0.012 of full scale, it targets 0.012 with one gain for the whole window. The gain is capped at 32× and the adjusted peak at 0.8, including the 15 ms tail. Gain at or below one leaves the signal unchanged. This runs on the scratch buffer read from the audio history. It cannot change the gate, decoder input, recorded WAV or input device. The adjusted face-window count is a subset of the scored windows.
 - Each subject supplies 25 grayscale crops of 112 × 112 pixels at 40 ms intervals. Too few observations, stale crops or gaps can prevent a confident attribution. A usable-view check screens out very dark or overexposed images.
 
 Inference produces 25 probabilities per evaluated face. Five-frame smoothing, a speech gate and a minimum five-frame run suppress isolated peaks. Multiple tracks can be active concurrently. The UI displays smoothed recent scores and expires old evidence. These model scores and decision rules have no person-level probability calibration.

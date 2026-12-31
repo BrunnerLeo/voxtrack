@@ -735,7 +735,6 @@ fn a_recognized_listener_does_not_inherit_an_off_camera_voice() -> Result<()> {
     lab.cfg.language = Language::German;
     // Freeze a known subject. Only the unrelated German soundtrack is audible.
     let stem = lab.root.path().join("listener");
-    fs::copy(lab.fixtures.join("de.wav"), stem.with_extension("wav"))?;
     let mut frame = vec![0; STRIDE];
     File::open(lab.fixtures.join("en.rgb"))?.read_exact(&mut frame)?;
     let mut out = BufWriter::new(File::create(stem.with_extension("rgb"))?);
@@ -744,19 +743,35 @@ fn a_recognized_listener_does_not_inherit_an_off_camera_voice() -> Result<()> {
     }
     out.flush()?;
     drop(out);
-    let mut recognized = 0;
-    let rows = lab.session(&stem, |s| {
-        recognized += usize::from(s.faces.iter().any(|f| f.profile == Some(profile)));
-    })?;
-    ensure!(
-        recognized >= 10 && !rows.is_empty(),
-        "Missing face match or speech in listener control"
-    );
-    ensure!(
-        rows.iter()
-            .all(|r| r.speaker.track.is_none() && r.speaker.profile.is_none()),
-        "Recognized listener incorrectly received speech"
-    );
+    for divisor in [1, 64] {
+        let mut reader = hound::WavReader::open(lab.fixtures.join("de.wav"))?;
+        let mut wav = hound::WavWriter::create(stem.with_extension("wav"), reader.spec())?;
+        for sample in reader.samples::<i16>() {
+            wav.write_sample(sample? / divisor)?;
+        }
+        wav.finalize()?;
+        let mut adjusted = 0;
+        let mut recognized = 0;
+        let rows = lab.session(&stem, |s| {
+            adjusted = s.metrics.leveled_asd_windows;
+            recognized += usize::from(s.faces.iter().any(|f| f.profile == Some(profile)));
+        })?;
+        ensure!(
+            recognized >= 10 && !rows.is_empty(),
+            "Missing face match or speech in listener control"
+        );
+        ensure!(
+            rows.iter()
+                .all(|r| r.speaker.track.is_none() && r.speaker.profile.is_none()),
+            "Recognized listener incorrectly received speech"
+        );
+        if divisor > 1 {
+            ensure!(
+                adjusted > 0,
+                "Quiet listener did not exercise the level adjustment"
+            );
+        }
+    }
     Ok(())
 }
 
@@ -803,11 +818,14 @@ fn off_camera_dark_silent_mouth_and_background_noise() -> Result<()> {
 #[test]
 #[ignore = "quiet licensed speech and generated quiet noise"]
 fn quiet_voice_preserves_attribution_and_rejects_quiet_noise() -> Result<()> {
-    let lab = Lab::new()?;
+    let mut lab = Lab::new()?;
     for scene in [Scene::Quiet, Scene::QuietNoise] {
+        lab.cfg.keep_audio = scene == Scene::Quiet;
         let stem = assemble(&lab, scene)?;
         let mut active = 0;
+        let mut adjusted = 0;
         let rows = lab.session(&stem, |s| {
+            adjusted = s.metrics.leveled_asd_windows;
             active += usize::from(
                 s.faces
                     .iter()
@@ -823,8 +841,18 @@ fn quiet_voice_preserves_attribution_and_rejects_quiet_noise() -> Result<()> {
         println!("{scene:?} words={words} visible_speaker_words={visual} active_polls={active}");
         if scene == Scene::Quiet {
             ensure!(
-                words >= 12 && visual > 0 && active > 0,
+                words >= 12 && visual * 4 >= words * 3 && active > 0 && adjusted > 0,
                 "Quiet speech or speaker assignment lost"
+            );
+            let store = session_store::Store::open(&lab.cfg.storage)?;
+            let id = store
+                .history()?
+                .first()
+                .context("Missing quiet recording")?
+                .id;
+            ensure!(
+                audio(&store.audio_path(id))? == audio(&stem.with_extension("wav"))?,
+                "Speaker adjustment changed a saved audio sample"
             );
         } else {
             ensure!(

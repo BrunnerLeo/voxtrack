@@ -155,6 +155,37 @@ pub fn select<T: PartialEq + Clone + Send + Sync + 'static>(
     value: &mut T,
     options: &[(T, String)],
 ) -> bool {
+    combo(ui, p, r, id, Display::Selection(glyph), value, options)
+}
+
+/// For a menu next to a text field. The text field already shows the
+/// selected value and can contain a custom value outside the menu.
+pub fn select_button<T: PartialEq + Clone + Send + Sync + 'static>(
+    ui: &mut Ui,
+    p: Theme,
+    r: Rect,
+    id: impl Hash + std::fmt::Debug,
+    caption: &str,
+    value: &mut T,
+    options: &[(T, String)],
+) -> bool {
+    combo(ui, p, r, id, Display::Button(caption), value, options)
+}
+
+enum Display<'a> {
+    Selection(&'a str),
+    Button(&'a str),
+}
+
+fn combo<T: PartialEq + Clone + Send + Sync + 'static>(
+    ui: &mut Ui,
+    p: Theme,
+    r: Rect,
+    id: impl Hash + std::fmt::Debug,
+    display: Display<'_>,
+    value: &mut T,
+    options: &[(T, String)],
+) -> bool {
     let ctx = ui.ctx().clone();
     let mut field = hit(ui, r, &id);
     let popup = Popup::default_response_id(&field);
@@ -335,9 +366,13 @@ pub fn select<T: PartialEq + Clone + Send + Sync + 'static>(
         ctx.request_repaint();
     }
     let index = choice.or(selected);
-    let label = index
-        .map(|i| title(options, i))
-        .unwrap_or("Unavailable".into());
+    let (glyph, label, color) = match display {
+        Display::Button(caption) => ("", caption.into(), p.fg),
+        Display::Selection(icon) => match index {
+            Some(i) => (icon, title(options, i), p.fg),
+            None => (icon, "Unavailable".into(), p.orange),
+        },
+    };
     field.widget_info(|| WidgetInfo::labeled(Role::ComboBox, enabled, &label));
     let focused = open || field.has_focus();
     ui.painter().rect(
@@ -360,13 +395,7 @@ pub fn select<T: PartialEq + Clone + Send + Sync + 'static>(
         37.
     };
     let area = at(r, pad, 0., r.width() - pad - 31., r.height());
-    single(
-        ui,
-        area,
-        &label,
-        regular(13.5),
-        if index.is_some() { p.fg } else { p.orange },
-    );
+    single(ui, area, &label, regular(13.5), color);
     icon(
         ui,
         pos2(r.right() - 17., r.center().y),

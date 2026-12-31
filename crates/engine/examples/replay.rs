@@ -195,7 +195,8 @@ fn main() -> Result<()> {
     ensure!(
         m.committed_words == words as u64
             && m.attribution.total() == m.committed_words
-            && m.attribution.visible == visual_words as u64,
+            && m.attribution.visible == visual_words as u64
+            && m.leveled_asd_windows <= m.asd_windows,
         "Timing population mismatch"
     );
     ensure!(
@@ -236,6 +237,7 @@ fn main() -> Result<()> {
         "audio_frames": m.audio_frames,
         "max_audio_latency_ms": m.max_audio_ms,
         "av_windows": m.asd_windows,
+        "leveled_av_windows": m.leveled_asd_windows,
         "inferences": m.inference_count,
         "decode_compute_ms": m.speech_compute_ms,
         "speech_backend": m.engine,

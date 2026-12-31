@@ -78,6 +78,8 @@ pub struct Metrics {
     pub merged_windows: u64,
     pub camera_frames: u64,
     pub asd_windows: u64,
+    /// Subset of scored face windows that used a quiet-voice adjustment.
+    pub leveled_asd_windows: u64,
     pub audio_frames: u64,
     pub max_audio_ms: u64,
     pub speech_compute_ms: u64,

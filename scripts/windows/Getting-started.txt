@@ -37,6 +37,12 @@ Review the selection, enter a label and choose Apply to selection. Only use
 this for a group of lines spoken by the same person. You can also click
 one speaker label or select specific lines and choose Set speaker.
 
+If names drop out, open Performance. Missing means the view or voice
+evidence was incomplete. Competing means more than one candidate was
+plausible. Weak means speaker scores were low. Quiet voice adjustment
+counts checks that used a louder copy for the speaker model only.
+The microphone level and saved audio stay the same.
+
 Studio controls
 Choose a model, language, microphone or camera by clicking a menu row.
 Use the arrow keys to highlight an option, then press Enter. Esc cancels.

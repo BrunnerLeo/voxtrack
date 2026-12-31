@@ -71,7 +71,7 @@ fn label_choices(
     rows: &[Segment],
     include_status: bool,
 ) -> Vec<(String, String)> {
-    let mut list = vec![(String::new(), "Choose a name or type a label".into())];
+    let mut list = vec![(String::new(), "Enter a new label".into())];
     let mut used = BTreeSet::new();
     if include_status {
         for name in ["Unknown", "Off-camera"] {
@@ -92,19 +92,18 @@ fn label_choices(
 }
 
 fn label_field(ui: &mut Ui, p: Theme, value: &mut String, opts: &[(String, String)]) {
+    let mut field = section(ui, 38.);
+    let mut start_typing = false;
     if opts.len() > 1 {
-        let mut chosen = if opts.iter().any(|(s, _)| s == value) {
-            value.clone()
-        } else {
-            String::new()
-        };
-        let r = section(ui, 38.);
-        if select(ui, p, r, "speaker-list", "", &mut chosen, opts) {
-            *value = chosen;
-        }
+        let picker = rect(field.right() - 112., field.top(), 112., field.height());
+        field.set_right(picker.left() - 8.);
+        start_typing =
+            select_button(ui, p, picker, "speaker-list", "Choose", value, opts) && value.is_empty();
     }
-    let r = section(ui, 38.);
-    edit(ui, p, r, "speaker-name", value, "Speaker label");
+    let input = edit(ui, p, field, "speaker-name", value, "Speaker label");
+    if start_typing {
+        input.request_focus();
+    }
 }
 
 fn details(ui: &mut Ui, p: Theme, a: &str, b: &str) {
@@ -214,6 +213,14 @@ impl Desktop {
             );
         } else {
             details(ui, p, "Active speaker", &name(&m.speaker));
+            if m.leveled_asd_windows > 0 {
+                details(
+                    ui,
+                    p,
+                    "Quiet voice adjustment",
+                    &format!("{} of {} face checks", m.leveled_asd_windows, m.asd_windows),
+                );
+            }
             if a.total() > 0 {
                 details(
                     ui,

@@ -531,6 +531,42 @@ fn preview_conflict(faces: &mut [Face], at: Ms, both: bool) {
     }
 }
 
+/// Light-ASD uses absolute log energy. A quiet microphone can suppress its
+/// predictions even when the voice detector and decoder both find speech.
+/// Use one bounded gain for the classifier's private 1.015 s buffer. Estimate
+/// the level on voiced frames only, but protect peaks across the whole window.
+fn level_quiet_voice(audio: &mut [f32], voice: &[f32; FRAMES]) -> bool {
+    const FRAME_SAMPLES: usize = common::RATE * PERIOD as usize / 1000;
+    const TARGET_RMS: f32 = 0.012;
+    const MAX_GAIN: f32 = 32.;
+    const HEADROOM: f32 = 0.8;
+
+    let mut energy = 0.;
+    let mut count = 0;
+    for (frame, &probability) in audio.as_chunks::<FRAME_SAMPLES>().0.iter().zip(voice) {
+        if probability >= 0.5 {
+            energy += frame.iter().map(|s| s * s).sum::<f32>();
+            count += 1;
+        }
+    }
+    if count < 3 {
+        return false;
+    }
+    let rms = (energy / (count * FRAME_SAMPLES) as f32).sqrt();
+    if !(0.0001..TARGET_RMS).contains(&rms) {
+        return false;
+    }
+    let peak = audio.iter().map(|s| s.abs()).fold(0., f32::max);
+    let gain = (TARGET_RMS / rms).min(MAX_GAIN).min(HEADROOM / peak);
+    if gain <= 1. {
+        return false;
+    }
+    for sample in audio {
+        *sample *= gain;
+    }
+    true
+}
+
 pub(super) fn classify(
     shared: &Shared,
     mut classifier: Classifier,
@@ -561,6 +597,7 @@ pub(super) fn classify(
         let begin = Instant::now();
         let heard = voice.iter().filter(|v| **v >= 0.5).count() >= 3;
         let mut evaluated = Vec::new();
+        let leveled = heard && level_quiet_voice(&mut audio, &voice);
         if heard {
             classifier.set_audio(&audio)?;
         }
@@ -638,6 +675,9 @@ pub(super) fn classify(
         if heard && !evaluated.is_empty() {
             s.metrics.speaker_ms = ms;
             s.metrics.asd_windows += evaluated.len() as u64;
+            if leveled {
+                s.metrics.leveled_asd_windows += evaluated.len() as u64;
+            }
         }
         s.metrics.speaker = classifier.label().into();
         if !s.mic_ok || !s.camera_ok {
@@ -664,6 +704,45 @@ pub(super) fn classify(
 mod tests {
     use super::*;
     use crate::Engine;
+    #[test]
+    fn quiet_speech_gets_one_gain_with_peak_headroom() {
+        let mut voice = [0.; FRAMES];
+        voice[..3].fill(0.9);
+        let mut audio = vec![0.001; SAMPLES];
+        audio[0] = -0.001;
+        let last = SAMPLES - 1;
+        // A transient in the trailing analysis samples still limits gain.
+        audio[last] = 0.16;
+        assert!(level_quiet_voice(&mut audio, &voice));
+        assert!((audio[last] - 0.8).abs() < 1e-6);
+        assert!((audio[0] + 0.005).abs() < 1e-6);
+        assert!((audio[1] - 0.005).abs() < 1e-6);
+        audio.fill(0.0002);
+        assert!(level_quiet_voice(&mut audio, &voice));
+        assert!(audio.iter().all(|&s| (s - 0.0064).abs() < 1e-6));
+    }
+
+    #[test]
+    fn gain_uses_voiced_frames_and_leaves_silence_and_normal_levels_alone() {
+        let mut voice = [0.; FRAMES];
+        voice[..3].fill(1.);
+        for level in [0., 0.00001, 0.02] {
+            let mut audio = vec![0.; SAMPLES];
+            audio[..3 * 640].fill(level);
+            let before = audio.clone();
+            assert!(!level_quiet_voice(&mut audio, &voice));
+            assert_eq!(audio, before);
+        }
+        let mut audio = vec![0.001; SAMPLES];
+        voice[2] = 0.4;
+        assert!(!level_quiet_voice(&mut audio, &voice));
+        assert!(audio.iter().all(|&s| s == 0.001));
+        voice[2] = 1.;
+        audio[SAMPLES - 1] = -0.95;
+        assert!(!level_quiet_voice(&mut audio, &voice));
+        assert!(audio[0] == 0.001 && audio[SAMPLES - 1] == -0.95);
+    }
+
     fn named(track: TrackId, profile: i64, manual: bool) -> Signal {
         Signal {
             track,
