@@ -1,6 +1,6 @@
 # VoxTrack progress
 
-See [Windows 0.1.0 verification](#windows-010-verification) for the latest results and open limitations. The notes below follow the implementation in chronological order.
+See [0.1.4 speaker checks](benchmarks/README.md#live-speaker-changes-in-014) for the latest results and [Windows 0.1.0 verification](#windows-010-verification) for the original release checks. The notes below follow the implementation in chronological order.
 
 ## Foundation
 
@@ -366,3 +366,11 @@ See [Windows 0.1.0 verification](#windows-010-verification) for the latest resul
 - [Comparing original timestamps on the same scores](benchmarks/README.md#comparing-the-same-observations) withheld 11 wrong and 13 correct assignments across 19 deliberately conflicting replays. In a separate fresh run, 85 of 970 words were assigned, all on the correct side. The other 885 were withheld or unseen. Two independently moving mouths remain difficult.
 - Formatting, strict Clippy and 126 release tests passed on CPU and Vulkan. All ten licensed scenarios passed. Full, compact and CPU-safe selector restart checks passed. Both Windows profile flows verified the solo session followed by an automatic recording with audio-only explanations.
 - Added the optional 19-case stress command. It failed the live highlight limit in case 1 with 33 wrong solo highlights over 538 polls. This remains a preview issue even when the saved transcript passes.
+
+## Live speaker changes in 0.1.4 · 31 December 2026
+
+- Require confirmation before switching the highlight between the same two faces during continuous speech. Check sustained activity and timing before showing two speakers. A real switch can take one more model call. The saved-word check now evaluates overlap before and after the word separately. Neither change can add a name.
+- In the [comparison on the same observations](benchmarks/README.md#when-the-conflict-falls-on-one-side-of-a-word), the added word check withheld three wrong and four correct labels. A fresh run passed all 19 conflict tests. Only 73 of 964 scored words received a label, all on the correct side. The silent face was highlighted by itself on 68 of 10,215 polls. Review overlap before relying on the transcript.
+- Added a [solo replay with video](benchmarks/README.md#one-speaker-with-video). All 60 words kept the explicit label on reload. Automatic assignment linked 50 words to a visible track and withheld ten. The first saved line took over nine seconds in both Higher accuracy runs, above the four-second target.
+- Formatting, strict Clippy and 132 release tests passed on CPU and Vulkan. All ten licensed scenarios passed separately on Vulkan. Normal, compact and CPU-safe selector restart checks passed. Both Windows profile flows verified the one-recording label, automatic reset, batch correction and saved reasons.
+- Packaging can use a fresh output directory to avoid duplicating all release files. The unsigned Windows MSI and ZIP passed extraction checks. Verified each of 13 manifest hashes, Vulkan and DirectML replay, CPU replay and startup without the Vulkan companion. The installer check used an administrative extraction. An interactive upgrade remains untested.

@@ -107,6 +107,19 @@ try {
 
 Compare first saved line, drain time, missing audio and word assignments. `contextual_words` is a subset of `visual_words`. Missing, competing and weak evidence add up to `unknown_words`. An assigned word can still have a temporary speaker label. Use the independent [speech accuracy controls](#speech-accuracy-controls) to measure text errors.
 
+### One speaker with video
+
+Use the same model and fixture paths. In the PowerShell block above, replace the loop with these commands to compare ordinary attribution with the explicit **One speaker** setting. Each 30-second pass repeats the same ten-second excerpt three times.
+
+```powershell
+& $program $stem large-v3-turbo 3 accurate
+if ($LASTEXITCODE) { throw 'Automatic replay failed' }
+& $program $stem large-v3-turbo 3 accurate solo
+if ($LASTEXITCODE) { throw 'One-speaker replay failed' }
+```
+
+The `solo` argument supplies a fixed test label to the same recording method as Studio. The benchmark checks that video frames arrive, the active speaker model stays idle and every word keeps the manual label after reloading. A manual label has no face track, profile or reason for being unassigned. Check `manual_words`, `visual_words` and `unknown_words` separately. The manual count measures whether the requested label persisted. It provides no evidence of facial recognition accuracy.
+
 ## Quiet speech comparison
 
 Prepare the three licensed ten-second clips from the instructions above. Run the fixed-language replay with **Small**, **Balanced**, 12 Hz detection and 10 Hz speaker scoring. Use English for `en` and `en-return` and German for `de`. The [measurement table](../benchmarks/README.md#quiet-speech-in-012) compares the original input with an attenuated copy.

@@ -256,6 +256,71 @@ fn a_distant_or_different_face_cannot_veto_a_clear_word() {
 }
 
 #[test]
+fn overlap_on_either_side_of_a_brief_lead_can_withhold_the_label() {
+    for before in [true, false] {
+        let t = contested(|o| {
+            o.faces[0].probability = 0.9;
+            o.faces[1].probability = if (800..=1200).contains(&o.at) {
+                0.42
+            } else if (o.at < 800) == before {
+                0.87
+            } else {
+                0.10
+            };
+            if !before {
+                o.faces.reverse();
+            }
+        });
+        let mut counts = synchronization::AttributionStats::default();
+        let rows = t.segments_counted(vec![token(900)], &mut counts);
+        assert_eq!(
+            rows[0].speaker,
+            common::Speaker::unassigned(common::UnassignedReason::CompetingSignals)
+        );
+        assert_eq!((counts.competing, counts.total()), (1, 1));
+    }
+}
+
+#[test]
+fn one_sided_check_requires_sustained_overlap_and_a_narrow_combined_lead() {
+    for case in 0..6 {
+        let t = contested(|o| {
+            o.faces[0].probability = 0.90;
+            o.faces[1].probability = 0.42;
+            if o.at < 800 {
+                o.faces[1].probability = 0.87;
+                match case {
+                    // A change of speaker with no overlap.
+                    0 => o.faces[0].probability = 0.60,
+                    // Four frames of simultaneous speech.
+                    1 => o.voice = o.at >= 640,
+                    // A clear lead even with the adjacent evidence.
+                    2 => {
+                        o.faces[0].probability = 0.99;
+                        o.faces[1].probability = 0.71;
+                    }
+                    // One of the tracks was replaced.
+                    3 => o.faces[1].track = 3,
+                    // A pause separates the evidence from the word.
+                    4 => o.voice = o.at < 560,
+                    // Only five of the thirteen samples support both.
+                    5 if o.at < 600 => o.faces[0].probability = 0.64,
+                    _ => {}
+                }
+            } else if o.at > 1200 {
+                o.faces[1].probability = 0.10;
+            }
+        });
+        let result = t.attribute(880, 1120);
+        assert_eq!(
+            (result.profile, result.track),
+            (Some(7), Some(1)),
+            "case {case}"
+        );
+    }
+}
+
+#[test]
 fn activity_from_two_different_rivals_is_never_pooled() {
     let t = contested(|o| {
         let local = (800..=1200).contains(&o.at);

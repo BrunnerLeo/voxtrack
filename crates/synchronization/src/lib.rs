@@ -139,6 +139,15 @@ impl Timeline {
         if a.seen != voiced || b.seen != voiced || b.peak < UNCERTAIN {
             return false;
         }
+        #[derive(Default)]
+        struct Side {
+            voiced: usize,
+            both: usize,
+            lead: f32,
+            rival: f32,
+        }
+        let mut sides = [Side::default(), Side::default()];
+        let mut pair_only = true;
         let mut last = None;
         let mut extra = 0;
         let mut lead_sum = 2. * a.sum;
@@ -150,6 +159,7 @@ impl Timeline {
             if !obs.complete {
                 return false;
             }
+            pair_only &= obs.faces.len() == 2;
             if !obs.voice {
                 continue;
             }
@@ -172,9 +182,28 @@ impl Timeline {
             extra += 1;
             lead_sum += winner_score;
             rival_sum += rival_score;
+            let side = &mut sides[usize::from(time > to)];
+            side.voiced += 1;
+            side.both += usize::from(winner_score >= SPEAKING && rival_score >= SPEAKING);
+            side.lead += winner_score;
+            side.rival += rival_score;
         }
-        let weight = (2 * voiced + extra) as f32;
-        extra >= 5 && rival_sum >= UNCERTAIN * weight && lead_sum - rival_sum < MARGIN * weight
+        let close = |samples: usize, lead: f32, rival: f32| {
+            rival >= UNCERTAIN * samples as f32 && lead - rival < MARGIN * samples as f32
+        };
+        if extra >= 5 && close(2 * voiced + extra, lead_sum, rival_sum) {
+            return true;
+        }
+        // Overlap just before a word can be masked by a quiet rival after it
+        // (or vice versa). Check each side separately only for the same pair
+        // with sustained simultaneous evidence. A clean handover is insufficient.
+        pair_only
+            && sides.iter().any(|side| {
+                side.both >= 5
+                    && side.both * 2 >= side.voiced
+                    && side.rival >= SPEAKING * side.voiced as f32
+                    && close(voiced + side.voiced, a.sum + side.lead, b.sum + side.rival)
+            })
     }
 
     fn surrounding_speech(&self, from: Ms, to: Ms, track: TrackId, local: &Votes) -> Option<f32> {

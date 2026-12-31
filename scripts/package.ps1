@@ -7,7 +7,8 @@ param(
     [string] $OutputDir = (Join-Path $PSScriptRoot '..\dist'),
     [string] $Binaries,
     [string] $VerifyKit,
-    [string] $VerifyFixtures
+    [string] $VerifyFixtures,
+    [switch] $FreshOutput
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\env.ps1" -BuildRoot $BuildRoot -TargetDir $TargetDir
@@ -22,7 +23,15 @@ try {
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Use an MSI-compatible package version.' }
     $product = "VoxTrack-$version-win-x64"
     $work = Join-Path $VoxBuildRoot ("package-" + [guid]::NewGuid().ToString('N'))
-    $stage = Join-Path $work $product
+    # A new output folder can hold the portable files and both archives
+    # directly. Only the checksum manifest signals a verified build.
+    $artifacts = $work
+    if ($FreshOutput) {
+        if (Test-Path -LiteralPath $OutputDir) { throw 'Fresh output requires a new output directory.' }
+        $artifacts = (New-Item -ItemType Directory -Path $OutputDir -ErrorAction Stop).FullName
+        [IO.Directory]::CreateDirectory($work) | Out-Null
+    }
+    $stage = Join-Path $artifacts $product
     [IO.Directory]::CreateDirectory($stage) | Out-Null
     if ($Binaries) {
         # Repeat an installer test on an existing, paired release build.
@@ -75,20 +84,22 @@ try {
     $obj = Join-Path $work 'VoxTrack.wixobj'
     & "$VoxWix\candle.exe" -nologo -arch x64 "-dStage=$stage" "-dVersion=$version" "-dTerms=$terms" -out $obj "$PSScriptRoot\windows\VoxTrack.wxs"
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
-    $msi = Join-Path $work "$product.msi"
+    $msi = Join-Path $artifacts "$product.msi"
     # ICE91 warns about per-user directories in dual-scope installers. This
     # package only installs for the current user. Treat other warnings as errors.
-    & "$VoxWix\light.exe" -nologo -sice:ICE91 -wx -ext WixUIExtension -cultures:en-us -out $msi $obj
+    $symbols = Join-Path $work "$product.wixpdb"
+    & "$VoxWix\light.exe" -nologo -sice:ICE91 -wx -ext WixUIExtension -cultures:en-us -pdbout $symbols -out $msi $obj
     if ($LASTEXITCODE -ne 0) { throw 'Installer linking or validation failed.' }
-    $zip = Join-Path $work "$product.zip"
+    $zip = Join-Path $artifacts "$product.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($stage,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
     & "$PSScriptRoot\verify-package.ps1" -Portable $stage -Zip $zip -Installer $msi -WorkDir $work -VerifyKit $VerifyKit -VerifyFixtures $VerifyFixtures
-    [IO.Directory]::CreateDirectory($OutputDir) | Out-Null
-    $dest = Join-Path $OutputDir $product
-    [IO.Directory]::CreateDirectory($dest) | Out-Null
     $files = @(Get-ChildItem -LiteralPath $stage -File | Sort-Object -Property Name)
-    foreach ($item in $files) { Copy-Item -LiteralPath $item.FullName -Destination $dest -Force }
-    foreach ($file in @($msi,$zip)) { Copy-Item -LiteralPath $file -Destination $OutputDir -Force }
+    if (-not $FreshOutput) {
+        $dest = Join-Path $OutputDir $product
+        [IO.Directory]::CreateDirectory($dest) | Out-Null
+        foreach ($item in $files) { Copy-Item -LiteralPath $item.FullName -Destination $dest -Force }
+        foreach ($file in @($msi,$zip)) { Copy-Item -LiteralPath $file -Destination $OutputDir -Force }
+    }
     $hashes = foreach ($file in (@("$product.msi","$product.zip") + @($files | ForEach-Object { "$product/$($_.Name)" }))) {
         $digest = Get-FileHash -LiteralPath (Join-Path $OutputDir $file) -Algorithm SHA256
         "$($digest.Hash.ToLowerInvariant())  $file"

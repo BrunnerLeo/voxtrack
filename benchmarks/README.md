@@ -2,6 +2,46 @@
 
 These local measurements describe the test machine and the specified inputs. Room acoustics, speaker visibility, input gain, thermal limits, drivers and concurrent work can change the results.
 
+## Live speaker changes in 0.1.4
+
+The [preview check](../crates/engine/src/vision/pair.rs) waits for a second clear result when the lead changes between two visible people during continuous speech. Before highlighting both faces, it checks that both remain active. When the overlap ends, it checks the lead over the last 400 ms. It can delay a real switch by one inference. It has no effect on a single visible face, the words decoded or the scores used to save speaker labels.
+
+All ten [standard scenarios](../tests/README.md#what-the-tests-check) passed with the Vulkan build and Whisper Small Q5 in Balanced mode. On the longer English and German turns, 45 of 49 scored words went to the correct side. Four were withheld or unseen. Both the short alternating case and the three-face case assigned 17 of 17 correctly. The mixed soundtrack produced 30 simultaneous highlights in 229 preview polls. An enrolled listener who stayed still received zero of 40 words spoken off camera at two volume levels. In a separate test after a process restart, the saved profile matched 23 of 24 words for the returning speaker and 0 of 16 for a different speaker.
+
+In the standard moving-listener control, both videos showed speech but only one soundtrack was audible. Of 49 scored words, 8 went to the correct side, 41 were withheld or unseen and none crossed sides. The silent face was highlighted on 24 of 538 polls, each time along with the audible face. A preview poll samples the current display state. Many adjacent polls share the same model result.
+
+### When the conflict falls on one side of a word
+
+After the preview change, all [19 stress cases](../tests/README.md#extra-competing-mouth-controls) passed their highlight checks on the first run. The app saved three words on the wrong side in case 18, with the German excerpt starting at second 9 on the left and English at second 36 on the right. It assigned 89 words correctly and withheld or missed 881 of 973 scored words. During the original failing preview case, the silent face was highlighted by itself on 6 of 537 polls and on 20 of 538 when the same input was repeated.
+
+A diagnostic replay reproduced the three wrong assignments while both faces were visible. Strong simultaneous activity just before or just after each word was masked by a much clearer lead on the opposite side of the time window. The [updated check](../docs/architecture.md) evaluates each adjacent interval separately for a pair with sustained simultaneous activity. It can only withhold a result.
+
+We compared both versions of the Rust synchronizer on the same recorded observations, with the original word timestamps. The earlier rule reproduced every scored track assignment. These figures exclude the artificial timing offsets used separately during development.
+
+| Inputs | Rule | Correct side | Wrong side | Withheld or unseen |
+| --- | --- | ---: | ---: | ---: |
+| 12 conflicting replays | Before | 79 | 3 | 491 |
+| Same observations | After | 75 | 0 | 498 |
+| Ordinary long and short turns, plus three faces | Before | 79 | 0 | 4 |
+| Same observations | After | 79 | 0 | 4 |
+
+The change withheld three wrong labels and four correct ones. All seven came from the conflicting clips. Five of the twelve replays used the pair from case 18. The other seven used the pairings from cases 10, 6, 4, 19, 1, 14 and 2. They reuse source videos. These are development checks, with no estimate of the error rate in a new room.
+
+In a fresh run after this change, **all 19 cases passed** with the original limits. Of 964 scored words, 73 were attributed correctly, none crossed sides and 891 were withheld or unseen. Case 18 had 6 correct assignments and 38 words withheld or unseen. **Coverage remains low** when both videos show speech but only one is audible.
+
+The silent face was highlighted by itself on 68 of 10,215 polls. Both faces were highlighted together on 929 more. For the pair that failed the previous preview limit, the two runs had 9 of 537 and 12 of 538 wrong solo highlights. The [0.1.3 run](#fresh-013-replays) had 135 wrong solo highlights and 1,193 double highlights across 10,212 polls. These are separate real-time replays. Scheduling affects the samples and decoded boundaries, and a passing run cannot rule out a wrong label or a misleading highlight.
+
+### One speaker with video
+
+In a [separate comparison](../tests/README.md#one-speaker-with-video), the same ten seconds of German video played three times per recording. This comparison preceded the last overlap check, which requires two visible faces. Large V3 Turbo used German, Higher accuracy and Vulkan. The face detector ran on DirectML with 12 Hz requested. Automatic speaker scoring used DirectML at a requested 10 Hz. Both passes processed 750 frames, saved all 60 words, and reloaded the transcript with exactly the original labels and timings. No audio or speech windows were dropped.
+
+| Mode | Visible track | Manual label | Unknown | First partial | First saved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Automatic | 50 | 0 | 10 | 2.09 s | 9.81 s |
+| One speaker | 0 | 60 | 0 | 2.07 s | 10.85 s |
+
+The ten automatic misses had weak activity evidence. One recovered word is included in the 50 visible words. **One speaker** used the explicit test label for the whole recording, including speech that automatic matching would have left uncertain. The active speaker model made zero calls in this mode. This tests that the requested label is saved. It does not measure facial recognition accuracy. First saved lines took longer than the four-second target in these Higher accuracy runs.
+
 ## Competing faces in 0.1.3
 
 If two visible faces look like they are talking, a short dip in one score can give the other face a misleading lead. We checked a stricter [speaker decision](../docs/architecture.md) on two moving videos played side by side. Only one soundtrack was audible. The second turn used the same videos with the other soundtrack. Each replay lasted 21 seconds.

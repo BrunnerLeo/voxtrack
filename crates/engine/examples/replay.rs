@@ -31,7 +31,9 @@ fn main() -> Result<()> {
         "accurate" => Quality::Accurate,
         _ => anyhow::bail!("Choose fast, balanced or accurate"),
     };
-    let mut meeting = match args.next().as_deref() {
+    let scenario = args.next();
+    let solo = scenario.as_deref() == Some("solo");
+    let mut meeting = match scenario.as_deref() {
         Some("meeting") => {
             ensure!(
                 hound::WavReader::open(stem.with_extension("wav"))?.duration() == 960_000,
@@ -39,8 +41,8 @@ fn main() -> Result<()> {
             );
             Some(turns::Meeting::default())
         }
-        None => None,
-        _ => anyhow::bail!("Unexpected replay argument"),
+        Some("solo") | None => None,
+        _ => anyhow::bail!("Expected solo or meeting after the quality setting"),
     };
     ensure!(args.next().is_none(), "Unexpected replay argument");
     let run = Replay {
@@ -109,7 +111,14 @@ fn main() -> Result<()> {
         }
     }
     let now = Instant::now();
-    let mut e = Engine::start(cfg.clone(), true, Some(run), Cache::default())?;
+    // A fixed test label exercises the desktop's one-recording path. The
+    // benchmark never accepts a real participant name or opens capture devices.
+    const LABEL: &str = "Narrator";
+    let mut e = if solo {
+        Engine::record_as(cfg.clone(), Some(run), Cache::default(), LABEL)?
+    } else {
+        Engine::start(cfg.clone(), true, Some(run), Cache::default())?
+    };
     let mut tick = 0;
     let mut live = None;
     let mut peaks = 0f32;
@@ -192,6 +201,27 @@ fn main() -> Result<()> {
         .sum();
     let avg = |s: &[f32]| s.iter().sum::<f32>() / s.len().max(1) as f32;
     let m = s.metrics;
+    if solo {
+        ensure!(
+            m.camera_frames > 0
+                && m.asd_windows == 0
+                && m.attribution.manual == words as u64
+                && rows.iter().all(|row| {
+                    let speaker = &row.speaker;
+                    speaker.corrected
+                        && speaker.name == LABEL
+                        && speaker.track.is_none()
+                        && speaker.profile.is_none()
+                        && speaker.unassigned_reason.is_none()
+                }),
+            "The saved one-speaker recording did not match the test label or video mode"
+        );
+    } else {
+        ensure!(
+            m.asd_windows > 0 && m.attribution.manual == 0,
+            "Missing automatic speaker checks or unexpected manual labels"
+        );
+    }
     ensure!(
         m.committed_words == words as u64
             && m.attribution.total() == m.committed_words
@@ -216,6 +246,7 @@ fn main() -> Result<()> {
         "visual_segments": known,
         "words": words,
         "visual_words": visual_words,
+        "manual_words": m.attribution.manual,
         "contextual_words": m.attribution.contextual,
         "unknown_words": m.attribution.unknown(),
         "weak_words": m.attribution.weak,
@@ -266,11 +297,7 @@ fn main() -> Result<()> {
     }
     println!("{report}");
     ensure!(
-        words > 0
-            && m.asd_windows > 0
-            && m.dropped_windows == 0
-            && m.dropped_audio == 0
-            && m.depth == 0,
+        words > 0 && m.dropped_windows == 0 && m.dropped_audio == 0 && m.depth == 0,
         "Incomplete replay"
     );
     Ok(())

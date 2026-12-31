@@ -509,9 +509,12 @@ pub(super) fn track(
     Ok(())
 }
 
-/// Live double highlights require independent timing support for both
-/// tracks. Keep the original integrated scores in the word timeline.
-fn preview_conflict(faces: &mut [Face], at: Ms, both: bool) {
+fn preview_score(scores: &[f32; FRAMES]) -> f32 {
+    scores[18..23].iter().sum::<f32>() / 5.
+}
+
+/// Keep live uncertainty separate from scores integrated over saved words.
+fn preview_conflict(faces: &mut [Face], at: Ms, support: pair::Support) {
     let [a, b] = faces else {
         return;
     };
@@ -521,9 +524,9 @@ fn preview_conflict(faces: &mut [Face], at: Ms, both: bool) {
     let peak = a.probability.max(b.probability);
     let next = a.probability.min(b.probability);
     let unsure = if next >= SPEAKING {
-        !both
+        !support.both
     } else {
-        peak >= SPEAKING && peak - next < synchronization::MARGIN
+        peak >= SPEAKING && (support.switching || peak - next < synchronization::MARGIN)
     };
     if unsure {
         a.uncertain = true;
@@ -634,15 +637,23 @@ pub(super) fn classify(
             };
             evaluated.push((subject, scores));
         }
-        let both = if let [Some(a), Some(b)] = timing
+        let support = if let [Some(a), Some(b)] = timing
+            && let [(left, first), (right, second)] = evaluated.as_slice()
             && complete
         {
-            let key =
-                std::array::from_fn(|i| (job.subjects[i].signal.track, job.subjects[i].since));
-            pair.both_supported(job.at, key, [a, b])
+            pair.observe(
+                job.at,
+                [
+                    (left.signal.track, left.since),
+                    (right.signal.track, right.since),
+                ],
+                [a, b],
+                [first, second].map(preview_score),
+                [first, second].map(|scores| scores[13..23].iter().sum::<f32>() / 10.),
+            )
         } else {
             pair.reset();
-            false
+            pair::Support::default()
         };
         let ms = begin.elapsed().as_secs_f32() * 1000.;
         let mut timeline = shared.timeline.write();
@@ -690,12 +701,12 @@ pub(super) fn classify(
             let prob = evaluated
                 .iter()
                 .find(|(sub, _)| sub.signal.track == face.track && sub.since == face.since)
-                .map_or(0., |(_, scores)| scores[18..23].iter().sum::<f32>() / 5.);
+                .map_or(0., |(_, scores)| preview_score(scores));
             face.probability = prob;
             face.scored_at = Some(job.at);
             face.uncertain = (UNCERTAIN..SPEAKING).contains(&prob) || !complete;
         }
-        preview_conflict(&mut s.faces, job.at, both);
+        preview_conflict(&mut s.faces, job.at, support);
     }
     Ok(())
 }
@@ -825,12 +836,14 @@ mod tests {
 
     #[test]
     fn two_face_preview_marks_unresolved_competition_without_changing_scores() {
-        for (a, b, both, unsure) in [
-            (0.92, 0.93, false, true),
-            (0.92, 0.93, true, false),
-            (0.75, 0.65, false, true),
-            (0.78, 0.52, false, true),
-            (0.91, 0.40, false, false),
+        for (a, b, both, switching, unsure) in [
+            (0.92, 0.93, false, false, true),
+            (0.92, 0.93, true, false, false),
+            (0.75, 0.65, false, false, true),
+            (0.78, 0.52, false, false, true),
+            (0.91, 0.40, false, false, false),
+            (0.91, 0.40, false, true, true),
+            (0.10, 0.92, false, true, true),
         ] {
             let mut faces = [face(0, 2000), face(0, 2000)];
             faces[1].track = 2;
@@ -838,7 +851,7 @@ mod tests {
                 f.probability = p;
                 f.scored_at = Some(2000);
             }
-            preview_conflict(&mut faces, 2000, both);
+            preview_conflict(&mut faces, 2000, pair::Support { both, switching });
             assert_eq!(faces.each_ref().map(|f| f.uncertain), [unsure; 2]);
             assert_eq!(faces.map(|f| f.probability), [a, b]);
         }
