@@ -41,6 +41,8 @@ pub struct Face {
     pub rect: Rect,
     pub name: String,
     pub profile: Option<ProfileId>,
+    /// Current face comparison only. Independent of speaking activity.
+    pub match_state: face_recognition::MatchState,
     pub probability: f32,
     pub uncertain: bool,
     /// Visual ambiguity is independent of uncertainty about speech.
@@ -72,6 +74,11 @@ pub struct Metrics {
     pub detector: String,
     pub speaker: String,
     pub encoder: String,
+    /// Aggregate checks, with no identity numbers, scores or vectors.
+    pub face_checks: u64,
+    pub fast_face_checks: u64,
+    pub exposure_matches: u64,
+    pub motion_matches: u64,
     pub first_partial_ms: Option<Ms>,
     pub first_final_ms: Option<Ms>,
     pub inference_count: u64,
@@ -233,6 +240,11 @@ impl Shared {
     }
     fn profiles(&self, profiles: Vec<Profile>, recognize: bool) {
         let mut ids = self.identities.lock();
+        // Opening Participants reloads the gallery. An unchanged list must
+        // not interrupt automatic matches or restart the two-view check.
+        if ids.recognize == recognize && *ids.profiles == profiles {
+            return;
+        }
         ids.manual.retain(|_, a| match a {
             Assignment::Participant(id) => profiles.iter().any(|p| p.id == *id && p.enabled),
             _ => true,
@@ -240,6 +252,17 @@ impl Shared {
         ids.profiles = Arc::new(profiles);
         ids.recognize = recognize;
         ids.revision += 1;
+        // A disabled or changed gallery must invalidate suggestions even
+        // while a worker is still evaluating the previous revision.
+        for face in &mut self.monitor.write().faces {
+            face.match_state = face_recognition::MatchState::Idle;
+            if face.profile.is_some()
+                && !matches!(ids.manual.get(&face.track), Some(Assignment::Participant(id)) if face.profile==Some(*id))
+            {
+                face.profile = None;
+                face.name = format!("Person {}", face.track);
+            }
+        }
     }
 }
 pub struct Engine {

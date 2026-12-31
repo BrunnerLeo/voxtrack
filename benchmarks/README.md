@@ -2,6 +2,24 @@
 
 These local measurements describe the test machine and the specified inputs. Room acoustics, speaker visibility, input gain, thermal limits, drivers and concurrent work can change the results.
 
+## Face name continuity in 0.1.7
+
+We ran the [recognition comparison](../tests/README.md#face-name-continuity) on CPU and again with DirectML for both YuNet and SFace. Both runs gave the same counts. These are visible detections carrying a name, measured on a ten-second return clip after enrollment on an earlier excerpt. Both methods used the same detector, tracker, four samples and 0.52 threshold. The reference reproduces the original 0.1.6 crop check, 450 ms interval and two-match confirmation.
+
+| View | Reference named / visible | 0.1.7 named / visible | Name losses before → after |
+| --- | ---: | ---: | ---: |
+| Original | 115 / 121 | 120 / 121 | 0 → 0 |
+| Brightness reduced to 22% | 42 / 121 | 120 / 121 | 5 → 0 |
+| Horizontal blur, 19 pixels | 48 / 121 | 108 / 121 | 5 → 2 |
+| Brightness reduced to 26%, shifted timing | 90 / 121 | 120 / 121 | 3 → 0 |
+| Vertical blur, 15 pixels, shifted timing | 103 / 121 | 120 / 121 | 1 → 0 |
+
+The first name appeared at 120 ms of clip time in each 0.1.7 run, compared with 520 ms in the reference. The detector sampled the 25 fps input about 12 times a second. Changes lasted 760 ms every two seconds from 1.80 s or, in the shifted cases, 1.21 s. We counted a loss each time a previously named detection became unnamed. The reference checked the same visible track at a slower cadence, so the results combine the effect of scheduling and image adjustments. On the vertical test, the earlier checks alone avoided the loss. On the horizontal test, four adjusted checks supported the existing name. Two losses remained.
+
+With only the first participant enrolled, a different person received no name on any of 435 visible detections across the five conditions per backend. Seven controls reused the same confirmed track after a change of person, profile disablement or introduction of a duplicate profile. None of the 21 checks retained the name. A further control enrolled both people, then changed the person in the same track twice at a scheduled comparison. The first comparison of each person withheld the name. All nine confirmed results were correct. A change between comparisons can still take time to appear.
+
+The sample is small and the images repeat. The two main challenges were used during development. These counts describe the fixtures and do not estimate the error rate for a new person, webcam or room. A box can stay while the name disappears, particularly during longer periods of blur or darkness. No speech attribution was measured by this comparison.
+
 ## Live speaker changes in 0.1.4
 
 The [preview check](../crates/engine/src/vision/pair.rs) waits for a second clear result when the lead changes between two visible people during continuous speech. Before highlighting both faces, it checks that both remain active. When the overlap ends, it checks the lead over the last 400 ms. It can delay a real switch by one inference. It has no effect on a single visible face, the words decoded or the scores used to save speaker labels.

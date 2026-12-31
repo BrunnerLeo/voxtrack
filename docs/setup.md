@@ -6,9 +6,9 @@ Use an AVX2-capable x64 computer with an OpenGL-capable display driver. The prim
 
 ### Run a Windows package
 
-- **Installer**. Open `VoxTrack-0.1.6-win-x64.msi`. The per-user installation goes under `%LOCALAPPDATA%\Programs\VoxTrack`. The Start menu includes normal and CPU-safe shortcuts.
+- **Installer**. Open `VoxTrack-0.1.7-win-x64.msi`. The per-user installation goes under `%LOCALAPPDATA%\Programs\VoxTrack`. The Start menu includes normal and CPU-safe shortcuts.
 - **Portable**. Extract the entire ZIP into an application folder you control. Run `VoxTrack.exe`. Keep `VoxTrack-Vulkan.exe` and the supplied DLLs next to it.
-- **Integrity**. This build is unsigned. Compare the SHA-256 of the package against a trusted copy of `SHA256SUMS.txt`. PowerShell can show the digest with `Get-FileHash -Algorithm SHA256 .\VoxTrack-0.1.6-win-x64.msi`. Follow your organization’s software installation policy.
+- **Integrity**. This build is unsigned. Compare the SHA-256 of the package against a trusted copy of `SHA256SUMS.txt`. PowerShell can show the digest with `Get-FileHash -Algorithm SHA256 .\VoxTrack-0.1.7-win-x64.msi`. Follow your organization’s software installation policy.
 - **Data**. Both editions use the current user’s data folder by default. Uninstalling the app leaves that data in place. See [privacy and storage](privacy.md).
 
 The repository contains source and build scripts. Generated packages live under `dist` on the build computer.
@@ -56,7 +56,7 @@ Settings are saved locally. If a preference cannot be written, use **Retry savin
 3. **Start preview** opens the camera without a microphone or a saved session. Check lighting, framing and face visibility. Automatic camera selection prefers the integrated device. The default request is 1280 × 720 at 30 FPS. The device may provide a nearby supported mode. Changing the camera or its format ends a preview. Choose **Start preview** again when you are ready.
 4. **Start recording** starts transcription. Model verification and warm-up run first. A red indicator shows active recording. From another page, click the recording timer to return to Studio. The model, language, microphone and camera shown there stay fixed for that recording. Changes to these preferences in Settings apply to the next session. The input meter shows the incoming level. By default VoxTrack retains the transcript only. Enable **Settings → Storage → Keep microphone recording** before starting if you want playback.
 5. For a temporary label, click the face during recording, enter a name and choose **Use name for this track**. **Keep unnamed** suppresses an incorrect name. Preview and recording have separate track lifetimes. Lost or ambiguous tracks can lose temporary labels.
-6. For a persistent participant, click a clearly visible face, choose a new or existing profile and confirm consent before **Collect four samples**. Stay in view and turn slightly when prompted. Enable **Recognize saved participants** in **Participants** to match enrolled profiles on later appearances. The manager supports rename, additional samples, disabling and deletion.
+6. For a persistent participant, click a clearly visible face, choose a new or existing profile and confirm consent before **Collect four samples**. Stay in view and turn slightly when prompted. Enable **Recognize saved participants** in **Participants** to match enrolled profiles on later appearances. The manager supports rename, additional samples, disabling and deletion. Hover over a face to see [why a name is missing](troubleshooting.md#when-the-box-stays-but-a-name-disappears).
 7. Open **Performance** to inspect actual backends, latency, throughput and drops. Green indicates speaking, blue indicates a recognized person, gray indicates inactive or unnamed, and orange indicates uncertainty. A simultaneous highlight does not split a shared microphone into individual voice recordings.
 8. Stop and wait for finalization. Open **History**, search by text, speaker or timestamp, and click a timestamp to navigate. Retained audio can play from that point after recording stops. Click rows to toggle selection or Shift-click for a range. Use **Set speaker** for a batch correction. Double-click to edit a single line.
 
@@ -121,7 +121,7 @@ Run with the full bootstrap environment. The packaging script builds the Vulkan 
 Get-Content .\dist\SHA256SUMS.txt
 ```
 
-If free space is limited, supply `-FreshOutput -OutputDir C:\Builds\VoxTrack-0.1.6` with a new folder name. The script builds the portable files and both archives directly in that folder, then performs the same extraction and launch checks. It refuses to reuse an existing folder. Treat the output as incomplete until the command succeeds and `SHA256SUMS.txt` is present. The build directory still holds temporary test extractions.
+If free space is limited, supply `-FreshOutput -OutputDir C:\Builds\VoxTrack-0.1.7` with a new folder name. The script builds the portable files and both archives directly in that folder, then performs the same extraction and launch checks. It refuses to reuse an existing folder. Treat the output as incomplete until the command succeeds and `SHA256SUMS.txt` is present. The build directory still holds temporary test extractions.
 
 To validate the actual extracted executables with real inference, first prepare the Small kit and the two inputs in the [test guide](../tests/README.md). Then pass `-VerifyKit $env:VOXTRACK_MODELS -VerifyFixtures $env:VOXTRACK_FIXTURES` to `scripts\package.ps1`. This adds an English pipeline replay from the ZIP and a German CPU-safe replay from the MSI. The optional check needs disk space for temporary model copies. It opens no live devices.
 

@@ -60,3 +60,10 @@ Setup and limitations
 https://github.com/BrunnerLeo/voxtrack/blob/main/docs/setup.md
 https://github.com/BrunnerLeo/voxtrack/blob/main/docs/privacy.md
 https://github.com/BrunnerLeo/voxtrack/blob/main/docs/troubleshooting.md
+
+If the box stays and a saved name disappears, hover over the face.
+Checking means VoxTrack needs a second clear view. Check light or Move
+closer points to a problem with the image. For repeated No match, check
+Participants, then click the face to add samples with renewed consent.
+Speech % measures speaking activity. Automatic transcript labels also
+need evidence that the visible participant was speaking.

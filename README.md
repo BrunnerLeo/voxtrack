@@ -14,6 +14,8 @@ VoxTrack is a native Rust desktop app for local German and English transcription
 
 For solo recording, select [**One speaker**](docs/setup.md#label-a-single-speaker) before starting. To fix a saved transcript, click the [**Unknown** count](docs/setup.md#fix-unknown-lines) and confirm a label for those lines. Hover over an automatic **Unknown** label in a new recording to see [why VoxTrack held it back](docs/troubleshooting.md#why-a-line-says-unknown).
 
+If the box stays but your name disappears, hover over the face to see [what to check](docs/troubleshooting.md#when-the-box-stays-but-a-name-disappears). The **Speech** percentage measures speaking activity.
+
 If quiet speech loses its speaker label, check **Performance → Quiet voice adjustment**. VoxTrack can raise the level of quiet speech for the speaker model. The microphone, speech decoder and saved WAV keep the original signal. See the [quiet speech checks](benchmarks/README.md#quiet-speech-in-012).
 
 [Studio controls and shortcuts](docs/setup.md#studio-controls) · [Setup and model management](docs/setup.md) · [Data and privacy](docs/privacy.md) · [Troubleshooting](docs/troubleshooting.md)

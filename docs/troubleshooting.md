@@ -46,11 +46,29 @@ After preparing the [licensed inputs](../tests/README.md) and verified Small kit
 - **Camera blocked or slow.** Check the ThinkPad shutter, camera permission and other apps using the camera. Use a color camera. Try 1280 × 720 at 30 FPS, then 640 × 480. Device negotiation may change the requested mode. In Studio, select **Camera → Audio only** to keep using the microphone.
 - **Preview is smooth but tracking is slow.** **Performance → Preview · tracking** reports two different rates. If tracking stays under 10 fps while the speech queue stays short, try a [15 Hz detection frequency](../benchmarks/README.md#adjusting-the-face-detection-frequency) for the next session. Return to 12 Hz or lower if the queue grows or more frames are dropped.
 - **Camera preview without active speaker scores.** Preview alone has no audio. Start a session with consent. Allow at least a second of synchronized face crops and speech. Severe darkness, a covered mouth, motion, audio delay or multiple overlapping voices can keep the result uncertain.
-- **Missing or incorrect names.** Make sure global recognition and the profile are enabled. Face the lens in good light. Add samples from a second angle with renewed consent. A higher threshold is more conservative. If profiles look too similar, a match can be withheld even above threshold. Use **Keep unnamed** or an explicit label. Correct saved lines separately with **Set speaker**.
+- **Missing or incorrect names.** See [what to check when a name disappears](#when-the-box-stays-but-a-name-disappears).
 - **Two faces highlighted for one voice.** The model can mistake unrelated mouth movement for speech, especially when people speak in a room with a TV or a remote call. It may show both as active and leave a passage unnamed. Review the saved lines and apply a speaker correction in History.
 - **Off-camera or Unknown.** Off-camera means the system heard speech while the visible faces appeared inactive. [Check the reason for an Unknown label](#why-a-line-says-unknown). Choosing a less restrictive face match threshold will not resolve missing speech evidence. For solo dictation, use [One speaker](setup.md#label-a-single-speaker) before recording. For a saved meeting, [review Unknown lines](setup.md#fix-unknown-lines).
 - **Check the cause.** During a recording, open **Performance**. The word counts reflect the automatic decisions at save time. **Missing** includes audio-only speech or insufficient usable video. **Competing** indicates ambiguity. **Weak** means the available speech scores did not support assignment. If **Active speaker** is off in automatic mode, check the camera and Light-ASD under Models. A nearby speech count is already included in the visible count.
 - **Quiet voices lose labels.** **Performance → Quiet voice adjustment** appears when VoxTrack has raised the level for the speaker model. Each check covers one face in a short audio window. If this happens often and **Weak** stays high, check the selected microphone and move it closer. The adjustment leaves your microphone settings, speech decoder input and saved audio unchanged. It cannot recover an obscured face or separate overlapping voices.
+
+## When the box stays but a name disappears
+
+The box means VoxTrack is tracking a face. A saved name needs two clear matches. Hover over the box or its label for details. In **Participants**, check that **Recognize saved participants** and the individual profile are both enabled.
+
+| Preview label | What to do |
+| --- | --- |
+| Checking… | Keep your face in view while the camera gets a second clear match. |
+| Check light | Try soft light in front of you. Avoid a bright window behind you. |
+| Move closer | Face the lens with your whole face in the frame. |
+| No match | For a saved participant, click the face and choose the existing profile. With renewed consent, add four samples at your usual distance. Turn slightly as prompted. If several profiles look similar, choose the correct participant manually. |
+| Check model | Open **Models** and check SFace. Restore the packaged inference files if necessary. |
+
+For a temporary correction, click the face and choose **Use name for this track**. It applies while that track stays visible. If an automatic match is wrong, choose **Keep unnamed** or supply the right name. Existing transcript lines can be edited in History.
+
+**Speech** on the preview is the estimated speaking activity. Even a clearly recognized face can be a silent listener. Check [why a line says Unknown](#why-a-line-says-unknown) before changing recognition settings. Lowering the face threshold can admit incorrect names.
+
+**Performance → Name checks** shows how many comparisons ran sooner than the ordinary interval. **Matches kept** appears when a fresh check on a temporary crop supported the same participant during dim light or motion. Both counts refer to checks in the current run. They do not measure accuracy.
 
 ## Why a line says Unknown
 

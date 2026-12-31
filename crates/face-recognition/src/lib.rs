@@ -26,7 +26,7 @@ const CANONICAL: [[f32; 2]; 5] = [
     [70.7299, 92.2041],
 ];
 
-#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct Embedding(Vec<f32>);
 impl Embedding {
     pub fn from_values(v: Vec<f32>) -> Result<Self> {
@@ -49,7 +49,7 @@ impl Embedding {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
     pub id: ProfileId,
     pub name: String,
@@ -64,6 +64,12 @@ pub struct Hit {
 
 /// Average the two nearest enrolled samples. Require both a threshold and separation.
 pub fn identify(probe: &Embedding, profiles: &[Profile], threshold: f32) -> Option<Hit> {
+    separated(probe, profiles).filter(|h| h.confidence >= threshold.clamp(0.38, 0.95))
+}
+
+// An unambiguous lead alone is not a recognition. Only identify and the
+// direct threshold check below can admit a new participant.
+fn separated(probe: &Embedding, profiles: &[Profile]) -> Option<Hit> {
     let mut best = None;
     let mut second = -1.;
     for p in profiles
@@ -92,27 +98,153 @@ pub fn identify(probe: &Embedding, profiles: &[Profile], threshold: f32) -> Opti
             second = score;
         }
     }
-    best.filter(|h| h.confidence >= threshold.clamp(0.38, 0.95) && h.confidence - second >= MARGIN)
+    best.filter(|h| h.confidence - second >= MARGIN)
+}
+
+// An initial hit needs a second, independent detection. After a lost
+// match, look again quickly for a short time. A miss clears the name now.
+const CHECK_MS: Ms = 450;
+const RECHECK_MS: Ms = 120;
+const RECOVERY_MS: Ms = 850;
+const EXPIRE_MS: Ms = 1200;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum MatchState {
+    #[default]
+    Idle,
+    Checking,
+    Matched,
+    NoMatch,
+    TooSmall,
+    Lighting,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Adjustment {
+    #[default]
+    None,
+    Exposure,
+    Motion,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct FaceCheck {
+    pub state: MatchState,
+    pub adjustment: Adjustment,
 }
 
 #[derive(Default)]
 pub struct Consensus {
     pending: Option<Hit>,
     confirmed: Option<Hit>,
-    last: Ms,
+    last: Option<Ms>,
+    last_direct: Option<Ms>,
+    next: Ms,
+    retry_until: Ms,
 }
+
 impl Consensus {
+    pub fn due(&self, at: Ms) -> bool {
+        at >= self.next
+    }
+
+    pub fn fast_check(&self, at: Ms) -> bool {
+        self.due(at)
+            && self
+                .last
+                .is_some_and(|last| at.saturating_sub(last) < CHECK_MS)
+    }
+
     pub fn observe(&mut self, at: Ms, hit: Option<Hit>) -> Option<Hit> {
+        self.observe_check(at, hit, Adjustment::None)
+    }
+
+    fn observe_check(&mut self, at: Ms, hit: Option<Hit>, adjustment: Adjustment) -> Option<Hit> {
+        if self.last.is_some_and(|last| at <= last) {
+            *self = Self::default();
+            return None;
+        }
+        let previous = self.current(at);
+        let adjusted = adjustment != Adjustment::None;
+        // An adjusted frame can only support a recent direct confirmation.
+        // Never bootstrap recognition or move a name using processed pixels.
+        let hit = hit.filter(|h| !adjusted || previous.is_some_and(|p| p.id == h.id));
+        if self.confirmed.is_some() && previous.is_none() {
+            self.pending = None;
+        }
         self.confirmed = hit.filter(|h| {
-            self.pending.is_some_and(|p| p.id == h.id) && at.saturating_sub(self.last) <= 1500
+            self.pending.is_some_and(|p| p.id == h.id)
+                && self
+                    .last
+                    .is_some_and(|last| (RECHECK_MS..=EXPIRE_MS).contains(&(at - last)))
         });
+        if self.confirmed.is_some() {
+            if !adjusted {
+                self.last_direct = Some(at);
+            }
+            self.retry_until = 0;
+        } else {
+            self.last_direct = None;
+            if previous.is_some() {
+                self.retry_until = at.saturating_add(RECOVERY_MS);
+            }
+        }
         self.pending = hit;
-        self.last = at;
+        self.last = Some(at);
+        let rapid = (self.confirmed.is_none() && (hit.is_some() || at < self.retry_until))
+            || (adjusted && self.confirmed.is_some());
+        self.next = at.saturating_add(if rapid { RECHECK_MS } else { CHECK_MS });
         self.confirmed
     }
+
     pub fn current(&self, at: Ms) -> Option<Hit> {
-        self.confirmed
-            .filter(|_| at.saturating_sub(self.last) <= 1200)
+        self.confirmed.filter(|_| {
+            self.last.is_some_and(|last| last <= at)
+                && self
+                    .last_direct
+                    .is_some_and(|t| t <= at && at - t <= EXPIRE_MS)
+        })
+    }
+
+    /// Check only a real detection of this track. A single additional
+    /// inference is allowed for directional blur when there is spare capacity.
+    pub fn check(
+        &mut self,
+        encoder: &mut Encoder,
+        frame: &Frame,
+        face: &Detection,
+        profiles: &[Profile],
+        threshold: f32,
+        spare: bool,
+    ) -> FaceCheck {
+        let trusted = self.current(frame.at);
+        let mut report = FaceCheck::default();
+        let probe = encoder.check_aligned(
+            frame,
+            face,
+            profiles,
+            threshold,
+            (trusted, spare),
+            &mut report,
+        );
+        encoder.aligned.as_mut_slice().zeroize();
+        let hit = match probe {
+            Ok(hit) => hit,
+            Err(_) => {
+                report.state = MatchState::Unavailable;
+                None
+            }
+        };
+        let matched = self.observe_check(frame.at, hit, report.adjustment);
+        if matched.is_some() {
+            report.state = MatchState::Matched;
+        } else if self.pending.is_some() {
+            report.state = MatchState::Checking;
+        } else if report.state == MatchState::Idle {
+            report.state = MatchState::NoMatch;
+        }
+        report
     }
 }
 
@@ -143,6 +275,83 @@ fn transform(dst: &[[f32; 2]; 5]) -> Result<[f32; 4]> {
     Ok([a, b, d[0] - a * c[0] + b * c[1], d[1] - b * c[0] - a * c[1]])
 }
 
+#[derive(Clone, Copy)]
+struct Exposure {
+    mean: f32,
+    variance: f32,
+    inside: usize,
+}
+
+impl Exposure {
+    fn usable(self) -> bool {
+        (24.0..236.0).contains(&self.mean) && self.variance > 100.
+    }
+
+    fn gain(self) -> Option<f32> {
+        // Only a dim, intact crop with real contrast. Black borders, flat
+        // images and bright reflections must not become identity evidence.
+        if self.usable()
+            || !(15.0..65.0).contains(&self.mean)
+            || self.variance < 25.
+            || self.inside * 20 < N * 19
+        {
+            return None;
+        }
+        Some((74. / self.mean).min(3.))
+    }
+}
+
+fn brighten(pixels: &mut [f32], gain: f32) -> bool {
+    let (mut sum, mut square, mut clipped) = (0., 0., 0usize);
+    for v in pixels.iter_mut() {
+        *v = (*v * gain).min(255.);
+    }
+    for i in 0..N {
+        let y = pixels[i] * 0.299 + pixels[i + N] * 0.587 + pixels[i + 2 * N] * 0.114;
+        sum += y;
+        square += y * y;
+        clipped += usize::from(y >= 254.);
+    }
+    let mean = sum / N as f32;
+    clipped * 10 <= N
+        && Exposure {
+            mean,
+            variance: square / N as f32 - mean * mean,
+            inside: N,
+        }
+        .usable()
+}
+
+/// Sharpen along the weaker gradient only, leaving the perpendicular
+/// direction alone. The temporary row/column is cleared after the check.
+fn sharpen_motion(pixels: &mut [f32]) -> bool {
+    let (mut gx, mut gy) = (0., 0.);
+    for y in 8..SIDE - 8 {
+        for x in 8..SIDE - 8 {
+            let at = N + y * SIDE + x;
+            gx += (pixels[at + 1] - pixels[at - 1]).abs();
+            gy += (pixels[at + SIDE] - pixels[at - SIDE]).abs();
+        }
+    }
+    if gx.min(gy) >= gx.max(gy) * 0.90 {
+        return false;
+    }
+    let (step, stride) = if gx < gy { (1, SIDE) } else { (SIDE, 1) };
+    let mut line = zeroize::Zeroizing::new([0f32; SIDE]);
+    for plane in pixels.as_chunks_mut::<N>().0 {
+        for row in 3..SIDE - 3 {
+            for j in 0..SIDE {
+                line[j] = plane[row * stride + j * step];
+            }
+            for j in 3..SIDE - 3 {
+                plane[row * stride + j * step] =
+                    (line[j] * 2. - (line[j - 3] + line[j + 3]) * 0.5).clamp(0., 255.);
+            }
+        }
+    }
+    true
+}
+
 pub struct Encoder {
     model: Model,
     aligned: Vec<f32>,
@@ -163,16 +372,82 @@ impl Encoder {
         self.model.label()
     }
     pub fn embed(&mut self, frame: &Frame, face: &Detection) -> Result<Embedding> {
+        // Enrollment always requires the original, unadjusted crop.
+        let result = (|| {
+            let view = self.align(frame, face)?;
+            ensure!(view.usable(), "Face needs better lighting or contrast");
+            self.forward()
+        })();
+        self.aligned.as_mut_slice().zeroize();
+        result
+    }
+
+    fn check_aligned(
+        &mut self,
+        frame: &Frame,
+        face: &Detection,
+        profiles: &[Profile],
+        threshold: f32,
+        (trusted, spare): (Option<Hit>, bool),
+        report: &mut FaceCheck,
+    ) -> Result<Option<Hit>> {
+        let Ok(view) = self.align(frame, face) else {
+            report.state = MatchState::TooSmall;
+            return Ok(None);
+        };
+        let threshold = threshold.clamp(0.38, 0.95);
+        if !threshold.is_finite() {
+            return Ok(None);
+        }
+        if !view.usable() {
+            report.state = MatchState::Lighting;
+            if trusted.is_none()
+                || !view
+                    .gain()
+                    .is_some_and(|gain| brighten(&mut self.aligned, gain))
+            {
+                return Ok(None);
+            }
+            report.adjustment = Adjustment::Exposure;
+        } else {
+            let normal = separated(&self.forward()?, profiles);
+            if normal.is_some_and(|hit| hit.confidence >= threshold) {
+                return Ok(normal);
+            }
+            // Never try a different view for two competing profiles, a new
+            // face, a large mismatch or a different leading participant.
+            let (Some(prior), Some(leader)) = (trusted, normal) else {
+                return Ok(None);
+            };
+            if !spare
+                || leader.id != prior.id
+                || leader.confidence < (threshold - 0.08).max(0.38)
+                || view.inside * 20 < N * 19
+                || !sharpen_motion(&mut self.aligned)
+            {
+                return Ok(None);
+            }
+            report.adjustment = Adjustment::Motion;
+        }
+        let fresh = identify(&self.forward()?, profiles, threshold.max(DEFAULT_THRESHOLD));
+        Ok(fresh.filter(|f| trusted.is_some_and(|p| f.id == p.id)))
+    }
+
+    fn align(&mut self, frame: &Frame, face: &Detection) -> Result<Exposure> {
         ensure!(
             face.score >= 0.76 && face.rect.w >= 42. && face.rect.h >= 42.,
             "Move closer to the camera"
         );
         let [a, b, tx, ty] = transform(&face.landmarks)?;
         let (mut mean, mut square) = (0., 0.);
+        let mut inside = 0;
         for y in 0..SIDE {
             for x in 0..SIDE {
                 let u = tx + a * x as f32 - b * y as f32;
                 let v = ty + b * x as f32 + a * y as f32;
+                inside += usize::from(
+                    u >= 0. && v >= 0. && u < frame.width as f32 && v < frame.height as f32,
+                );
                 let sample = frame.sample(u, v, 0.);
                 let gray = sample[0] * 0.299 + sample[1] * 0.587 + sample[2] * 0.114;
                 mean += gray;
@@ -183,18 +458,20 @@ impl Encoder {
             }
         }
         mean /= N as f32;
-        if !(24.0..236.0).contains(&mean) || square / N as f32 - mean * mean <= 100. {
-            self.aligned.as_mut_slice().zeroize();
-            anyhow::bail!("Face needs better lighting or contrast");
-        }
+        Ok(Exposure {
+            mean,
+            variance: square / N as f32 - mean * mean,
+            inside,
+        })
+    }
+
+    fn forward(&mut self) -> Result<Embedding> {
         let data = &self.aligned[..];
-        let result = self.model.run(|session| {
+        self.model.run(|session| {
             let x = TensorRef::from_array_view(([1usize, 3, SIDE, SIDE], data))?;
             let out = session.run(ort::inputs![x])?;
             Embedding::from_values(out[0].try_extract_tensor::<f32>()?.1.to_vec())
-        });
-        self.aligned.as_mut_slice().zeroize();
-        result
+        })
     }
 }
 
@@ -249,6 +526,139 @@ mod tests {
         assert_eq!(c.current(1800), None);
         assert!(c.observe(2000, None).is_none());
     }
+    fn hit(id: ProfileId) -> Option<Hit> {
+        Some(Hit {
+            id,
+            confidence: 0.79,
+        })
+    }
+
+    #[test]
+    fn fast_confirmation_still_needs_two_fresh_matches() {
+        let mut c = Consensus::default();
+        assert!(c.due(0));
+        assert_eq!(c.observe(0, hit(1)), None);
+        assert!(!c.due(119));
+        assert!(c.fast_check(120));
+        assert_eq!(c.observe(120, hit(1)), hit(1));
+        assert!(!c.due(569));
+        assert!(c.due(570) && !c.fast_check(570));
+        assert_eq!(c.observe(570, None), None);
+        assert!(c.current(571).is_none());
+        assert!(c.fast_check(690));
+        assert_eq!(c.observe(690, hit(1)), None);
+        assert_eq!(c.observe(810, hit(1)), hit(1));
+        assert_eq!(c.observe(1260, hit(2)), None);
+        assert!(c.current(1261).is_none());
+        assert_eq!(c.observe(1380, hit(2)), hit(2));
+        // Repeated or out-of-order observations cannot confirm a name.
+        assert_eq!(c.observe(1380, hit(2)), None);
+        assert_eq!(c.observe(1300, hit(2)), None);
+        assert_eq!(c.observe(1310, hit(2)), None);
+        assert_eq!(c.observe(2700, hit(2)), None);
+    }
+
+    #[test]
+    fn retry_burst_ends_when_the_face_stays_unmatched() {
+        let mut c = Consensus::default();
+        c.observe(0, hit(1));
+        c.observe(120, hit(1));
+        for at in (570..=1530).step_by(120) {
+            assert!(c.due(at));
+            assert_eq!(c.observe(at, None), None);
+        }
+        assert!(!c.due(1650));
+        assert!(c.due(1980));
+        assert!(!c.fast_check(1980));
+    }
+
+    #[test]
+    fn processed_checks_cannot_start_transfer_or_extend_a_name_indefinitely() {
+        for kind in [Adjustment::Exposure, Adjustment::Motion] {
+            let mut c = Consensus::default();
+            assert!(c.observe_check(0, hit(1), kind).is_none());
+            assert!(c.observe_check(150, hit(1), kind).is_none());
+            assert!(c.observe(300, hit(1)).is_none());
+            assert_eq!(c.observe(450, hit(1)), hit(1));
+            assert_eq!(c.observe_check(900, hit(1), kind), hit(1));
+            assert_eq!(c.observe_check(1050, hit(1), kind), hit(1));
+            assert_eq!(c.observe_check(1550, hit(1), kind), hit(1));
+            assert_eq!(c.current(1651), None);
+            assert_eq!(c.observe_check(1700, hit(1), kind), None);
+            assert!(c.observe(1850, hit(1)).is_none());
+            assert_eq!(c.observe(2000, hit(1)), hit(1));
+            assert!(c.observe_check(2500, hit(2), kind).is_none());
+            assert!(c.observe(2650, hit(2)).is_none());
+            assert_eq!(c.observe(2800, hit(2)), hit(2));
+            assert!(c.observe_check(3250, None, kind).is_none());
+        }
+    }
+
+    #[test]
+    fn only_a_dim_full_crop_with_contrast_can_be_adjusted() {
+        let view = Exposure {
+            mean: 20.,
+            variance: 36.,
+            inside: N,
+        };
+        assert_eq!(view.gain(), Some(3.));
+        assert!(Exposure { mean: 8., ..view }.gain().is_none());
+        assert!(
+            Exposure {
+                variance: 4.,
+                ..view
+            }
+            .gain()
+            .is_none()
+        );
+        assert!(
+            Exposure {
+                inside: N / 2,
+                ..view
+            }
+            .gain()
+            .is_none()
+        );
+        assert!(Exposure { mean: 150., ..view }.gain().is_none());
+        assert!(
+            Exposure {
+                mean: 40.,
+                variance: 144.,
+                ..view
+            }
+            .gain()
+            .is_none()
+        );
+        let mut pixels = vec![22.; N * 3];
+        assert!(!brighten(&mut pixels, 3.));
+        for (i, p) in pixels.iter_mut().enumerate() {
+            *p = if i % 2 == 0 { 14. } else { 26. };
+        }
+        assert!(brighten(&mut pixels, 3.));
+        for (i, p) in pixels.iter_mut().enumerate() {
+            *p = if i % 2 == 0 { 12. } else { 100. };
+        }
+        assert!(!brighten(&mut pixels, 3.));
+    }
+
+    #[test]
+    fn motion_check_skips_flat_or_isotropic_crops_and_bounds_both_axes() {
+        let mut pixels = vec![55.; N * 3];
+        assert!(!sharpen_motion(&mut pixels));
+        for vertical in [true, false] {
+            for (i, p) in pixels.iter_mut().enumerate() {
+                let x = i % SIDE;
+                let y = (i / SIDE) % SIDE;
+                let (u, v) = if vertical { (x, y) } else { (y, x) };
+                *p = if u % 7 < 3 { 158. } else { 32. } + if v % 12 < 5 { 40. } else { 0. };
+            }
+            let saved = pixels.clone();
+            assert!(sharpen_motion(&mut pixels));
+            assert!(pixels.iter().all(|v| (0.0..=255.0).contains(v)));
+            assert_ne!(saved, pixels);
+        }
+    }
+
     #[test]
     fn fits_rotation_and_translation() {
         let mapped = CANONICAL.map(|[x, y]| [2. * x - y + 10., x + 2. * y + 5.]);

@@ -202,6 +202,22 @@ impl Desktop {
             "Detection · recognition",
             &format!("{}   ·   {}", name(&m.detector), name(&m.encoder)),
         );
+        if m.face_checks > 0 {
+            details(
+                ui,
+                p,
+                "Name checks · quick / total",
+                &format!("{}   /   {}", m.fast_face_checks, m.face_checks),
+            );
+            if m.exposure_matches > 0 || m.motion_matches > 0 {
+                details(
+                    ui,
+                    p,
+                    "Matches kept · light / motion",
+                    &format!("{}   /   {}", m.exposure_matches, m.motion_matches),
+                );
+            }
+        }
         let a = m.attribution;
         let solo = a.manual > 0 || self.run.as_ref().and_then(Engine::single_speaker).is_some();
         if solo {

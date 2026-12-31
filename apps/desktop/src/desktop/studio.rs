@@ -1,6 +1,49 @@
 use super::*;
 use synchronization::SPEAKING;
 
+// Track visibility, saved identity and speaking activity are independent.
+// Keep temporary labels visible while explaining a pending or lost match.
+fn match_hint(face: &engine::Face) -> Option<(&'static str, &'static str)> {
+    use face_recognition::MatchState;
+    if face.ambiguous || face.profile.is_some() {
+        return None;
+    }
+    Some(match face.match_state {
+        MatchState::Idle | MatchState::Matched => return None,
+        MatchState::Checking => (
+            "Checking…",
+            "Waiting for a second clear view before showing a saved name.",
+        ),
+        MatchState::NoMatch => (
+            "No match",
+            "No confident match. Click the face to choose a participant or add samples with consent.",
+        ),
+        MatchState::Lighting => (
+            "Check light",
+            "Try soft light in front of you. The camera needs more detail to check your name.",
+        ),
+        MatchState::TooSmall => (
+            "Move closer",
+            "Move closer and keep your whole face in view.",
+        ),
+        MatchState::Unavailable => (
+            "Check model",
+            "Face recognition is unavailable. Check SFace in Models.",
+        ),
+    })
+}
+
+fn face_tip(face: &engine::Face) -> &'static str {
+    if face.ambiguous {
+        "Faces overlap. Wait until they separate before choosing a name."
+    } else {
+        match_hint(face).map_or(
+            "Speech measures speaking activity. Click the face to name it or correct a match.",
+            |(_, tip)| tip,
+        )
+    }
+}
+
 impl Desktop {
     pub(super) fn camera_options(&self) -> Vec<(String, String)> {
         let mut options = vec![(String::new(), "Automatic camera".into())];
@@ -549,9 +592,11 @@ impl Desktop {
                         pos2(row.left() + 17., row.center().y),
                         14.,
                         &face.name,
-                        p.voice(lane(Some(face.track),face.profile)),
+                        p.voice(lane(Some(face.track), face.profile)),
                     );
-                    let label = if self.recording() && face.scored_at.is_some() {
+                    let label = if let Some((hint, _)) = match_hint(face) {
+                        hint.into()
+                    } else if self.recording() && face.scored_at.is_some() {
                         format!("Speech {:.0}%", 100. * face.probability)
                     } else if face.uncertain {
                         "Uncertain".into()
@@ -566,7 +611,7 @@ impl Desktop {
                         at(row, 41., 0., row.width() - width - 51., row.height()),
                         &face.name,
                         strong(13.5),
-                        p.voice(lane(Some(face.track),face.profile)),
+                        p.voice(lane(Some(face.track), face.profile)),
                     );
                     text(
                         ui,
@@ -582,10 +627,7 @@ impl Desktop {
                         14.,
                         p.muted,
                     );
-                    if hit
-                        .on_hover_text("Speech measures speaking activity. Click to name this face or correct a match.")
-                        .clicked()
-                    {
+                    if hit.on_hover_text(face_tip(face)).clicked() {
                         action = Some(face.track);
                     }
                 }
@@ -635,8 +677,10 @@ impl Desktop {
                     Stroke::new(if button.hovered() { 3. } else { 2. }, fg),
                     StrokeKind::Inside,
                 );
-                let label = if self.recording() && f.scored_at.is_some() {
-                    format!("{}  {:.0}%", f.name, 100. * f.probability)
+                let label = if let Some((hint, _)) = match_hint(f) {
+                    format!("{} · {hint}", f.name)
+                } else if self.recording() && f.scored_at.is_some() {
+                    format!("{} · Speech {:.0}%", f.name, 100. * f.probability)
                 } else {
                     f.name.clone()
                 };
@@ -655,10 +699,10 @@ impl Desktop {
                     strong(12.),
                     color(0x0f1721),
                 );
-                if button
-                    .on_hover_text("Name this face or correct a match")
-                    .clicked()
-                    || hit(ui, tag, ("face-tag", f.track)).clicked()
+                if button.on_hover_text(face_tip(f)).clicked()
+                    || hit(ui, tag, ("face-tag", f.track))
+                        .on_hover_text(face_tip(f))
+                        .clicked()
                 {
                     action = Some(f.track);
                 }

@@ -246,6 +246,117 @@ fn consent_persistence_reopen_append_disable_reject_and_forget() -> Result<()> {
     lab.preview_recognition("en", None)
 }
 
+/// Keep consent and gallery changes on the real worker path. The file is a
+/// temporary copy of a licensed later excerpt, never a camera capture.
+#[test]
+#[ignore = "licensed later excerpt and local vision models"]
+fn live_name_survives_dim_bursts_but_clears_on_opt_out() -> Result<()> {
+    use face_recognition::MatchState;
+    let mut lab = Lab::new()?;
+    lab.cfg.threshold = face_recognition::DEFAULT_THRESHOLD;
+    lab.cfg.detection_hz = 12;
+    let id = lab.enroll(None)?;
+    let gallery = identity_store::Store::open(&lab.cfg.storage)?.list()?;
+    ensure!(gallery.len() == 1 && gallery[0].id == id);
+    let source = lab.fixtures.join("en-return");
+    let stem = lab.root.path().join("dim-preview");
+    fs::copy(source.with_extension("wav"), stem.with_extension("wav"))?;
+    let mut input = BufReader::new(File::open(source.with_extension("rgb"))?);
+    let mut output = BufWriter::new(File::create(stem.with_extension("rgb"))?);
+    let mut rgb = vec![0; STRIDE];
+    let dim = |at: u64| at >= 1800 && (at - 1800) % 2000 < 760;
+    for i in 0..250 {
+        input.read_exact(&mut rgb)?;
+        if dim(i * 40) {
+            for value in &mut rgb {
+                *value = (*value as f32 * 0.22).round() as u8;
+            }
+        }
+        output.write_all(&rgb)?;
+    }
+    output.flush()?;
+    drop(output);
+    lab.cfg.recognize = true;
+    let mut e = lab.start(&stem, false)?;
+    let began = Instant::now();
+    let mut step = 0;
+    let mut last = None;
+    let (mut exposed, mut dark, mut opted_out, mut returned) = (0, 0, 0, 0);
+    loop {
+        let s = e.monitor();
+        ensure!(
+            began.elapsed() < Duration::from_secs(30),
+            "Preview timed out"
+        );
+        if let Some(error) = e.problem() {
+            anyhow::bail!("{error}");
+        }
+        if e.is_done() || s.elapsed >= 9650 {
+            break;
+        }
+        if let [f] = s.faces.as_slice()
+            && last != Some(f.at)
+        {
+            last = Some(f.at);
+            ensure!(f.profile.is_none() || f.profile == Some(id));
+            if step == 0 && dim(f.at) {
+                dark += 1;
+                exposed += usize::from(f.profile == Some(id));
+            }
+            if step == 1 || step == 2 {
+                ensure!(
+                    f.profile.is_none() && f.match_state == MatchState::Idle,
+                    "A disabled name returned"
+                );
+                opted_out += 1;
+            }
+            if step == 3 && f.profile == Some(id) {
+                returned += 1;
+            }
+            if step == 0 && f.at >= 4900 && f.profile == Some(id) {
+                e.update_profiles(gallery.clone(), false);
+                ensure!(
+                    e.monitor().faces.iter().all(|face| face.profile.is_none()),
+                    "Stale suggestion immediately after opt-out"
+                );
+                step = 1;
+            } else if step == 1 && f.at >= 5600 {
+                let mut disabled = gallery.clone();
+                disabled[0].enabled = false;
+                e.update_profiles(disabled, true);
+                step = 2;
+            } else if step == 2 && f.at >= 6620 {
+                e.update_profiles(gallery.clone(), true);
+                step = 3;
+            }
+        }
+        thread::sleep(Duration::from_millis(12));
+    }
+    e.stop();
+    e.join();
+    let s = e.monitor();
+    ensure!(s.phase == Phase::Stopped);
+    let m = s.metrics;
+    println!(
+        "Dim preview matched={exposed}/{dark} opted_out={opted_out} returned={returned} checks={} quick={} light={} provider={}",
+        m.face_checks, m.fast_face_checks, m.exposure_matches, m.encoder
+    );
+    ensure!(
+        dark >= 8 && exposed * 2 > dark && m.exposure_matches > 0 && m.fast_face_checks > 0,
+        "No continuity through the dim intervals"
+    );
+    ensure!(
+        step == 3 && opted_out >= 8 && returned >= 8,
+        "Opt-out or subsequent reacquisition failed"
+    );
+    let after = identity_store::Store::open(&lab.cfg.storage)?.list()?;
+    ensure!(
+        after.len() == 1 && after[0].samples.len() == gallery[0].samples.len(),
+        "Preview modified the enrollment"
+    );
+    Ok(())
+}
+
 /// A second process gets only the closed, protected test database. It cannot
 /// see the parent's in-memory embeddings or cached model sessions.
 #[test]

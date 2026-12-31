@@ -48,6 +48,23 @@ Use a dedicated fixture directory. The script checks source hashes, then regener
 - The QA build injects egui events into its own window, imports a selected kit from disk and transitions from preview to recording. It exercises temporary naming, the performance dialog, autosave, history, selection, editing, search and export options. The script prints the location of local screenshots, model copies, test database and `result.json`. Keep this folder private and discard it after inspection. Use `-StaticOnly` for setup pages without model files. `-Cpu` runs a CPU build with a longer replay so that speech can finalize before face interaction. `-Profiles` adds the participant manager workflow using the same licensed video in an isolated directory. The test drives the consent controls with a fixture name, checks that changing this name clears consent, enrolls four samples, renames, disables and re-enables recognition, recognizes the profile in a fresh preview, appends four new samples and verifies deletion. A successful profile test reports `gallery_verified` as true. The QA feature is excluded from distribution.
 - See [benchmarks](../benchmarks/README.md) for timings and two real-time endurance runs. Verify the [published measurements](../benchmarks/README.md#test-environment) locally with `pwsh -NoProfile -File .\benchmarks\check-report.ps1`. Capture hardware must only be exercised with permission. The optional device-check example requires an explicit consent flag and is not part of the automatic suite.
 
+## Face name continuity
+
+With the licensed fixtures and verified vision models above, run the direct comparison and the live preview control. They use no physical devices or personal profiles.
+
+```powershell
+$env:VOXTRACK_TEST_VISION = 'cpu'
+cargo run --frozen --release -p engine --example continuity
+$env:VOXTRACK_TEST_VISION = 'auto'
+cargo run --frozen --release -p engine --example continuity
+Remove-Item Env:VOXTRACK_TEST_VISION
+cargo test --frozen --release -p engine --features vulkan --test scenes -- live_name_survives_dim_bursts_but_clears_on_opt_out --ignored --exact --nocapture
+```
+
+[The comparison](../crates/engine/examples/continuity.rs) enrolls from the first English excerpt and measures a later, non-overlapping excerpt plus the other person from the German fixture. Each side uses the same detections, track IDs, samples and threshold. The reference reproduces the 0.1.6 recognition cadence with the original quality check. The new path uses the live recognition code. Each row counts visible, unambiguous detections, named detections, transitions from a name to a temporary label, and the time of the first match. See the [measurements and limitations](../benchmarks/README.md#face-name-continuity-in-017).
+
+A two-profile control enrolls from the first half of each source, switches twice on the same track using separate video frames, and checks both the initial withholding and the identity on subsequent comparisons. The rejection controls deliberately reuse a previously confirmed track for a different person, a disabled profile and two identical profiles. The first due comparison and two later comparisons must all withhold the name. The separate integration test uses a temporary enrollment, the preview worker, two changes to recognition permissions and re-enabling. It checks clearance, reacquisition and the unchanged number of stored samples. The test only writes licensed fixture data in its temporary folder.
+
 ## Extra competing-mouth controls
 
 The standard suite includes a 21-second test with two moving tiles. The extra command below checks three other pairings. Run it with the same model and fixture settings as above. It verifies the original media, refreshes the standard 9–19 s extracts, makes a temporary pair of inputs for each case and runs only the competition test. No further download is needed. It needs about 750 MB of temporary storage while scoring a composite.

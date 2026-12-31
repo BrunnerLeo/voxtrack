@@ -4,7 +4,7 @@ use active_speaker::{Classifier, Crops, FRAMES, PERIOD, SAMPLES, smooth};
 use anyhow::Result;
 use common::{Ms, TrackId};
 use crossbeam_queue::ArrayQueue;
-use face_recognition::{Consensus, Encoder, MIN_SAMPLES, consistent, identify};
+use face_recognition::{Adjustment, Consensus, Encoder, MIN_SAMPLES, MatchState, consistent};
 use face_tracking::{Detector, Track, Tracker};
 use std::{
     collections::HashMap,
@@ -79,7 +79,7 @@ impl Models {
 #[derive(Default)]
 struct Memory {
     last: Ms,
-    last_match: Option<Ms>,
+    match_state: MatchState,
     consensus: Consensus,
     identity: Option<Identity>,
     identity_since: Ms,
@@ -373,7 +373,7 @@ pub(super) fn track(
         if last_revision != revision {
             for m in memory.values_mut() {
                 m.consensus = Consensus::default();
-                m.last_match = None;
+                m.match_state = MatchState::Idle;
             }
             last_revision = revision;
         }
@@ -387,7 +387,9 @@ pub(super) fn track(
         let do_av =
             use_av && at >= 1015 && speaker.due(at, speaker_interval(cfg.speaker_hz, pressure));
         let mut signals = Vec::with_capacity(tracks.len());
+        let can_check = detect && recognize && profiles.iter().any(|p| p.enabled);
         let mut encoded = 0;
+        let (mut checks, mut fast, mut exposure, mut motion) = (0u64, 0u64, 0u64, 0u64);
         for t in tracks {
             let m = memory.entry(t.id).or_default();
             if t.reacquired || t.ambiguous {
@@ -397,22 +399,30 @@ pub(super) fn track(
             if !t.ambiguous && use_av {
                 m.crops.push(&frame, t.face.rect);
             }
-            if detect
-                && recognize
+            if can_check
                 && !t.ambiguous
                 && !manual.contains_key(&t.id)
-                && profiles.iter().any(|p| p.enabled)
-                && m.last_match.is_none_or(|old| at.saturating_sub(old) >= 450)
+                && m.consensus.due(at)
                 && encoded < 2
                 && let Some(enc) = encoder.as_mut()
             {
-                m.last_match = Some(at);
-                encoded += 1;
-                let hit = enc
-                    .embed(&frame, &t.face)
-                    .ok()
-                    .and_then(|probe| identify(&probe, &profiles, cfg.threshold));
-                m.consensus.observe(at, hit);
+                let rapid = m.consensus.fast_check(at);
+                let check = m.consensus.check(
+                    enc,
+                    &frame,
+                    &t.face,
+                    &profiles,
+                    cfg.threshold,
+                    tracks.len() == 1 && !pressure,
+                );
+                m.match_state = check.state;
+                encoded += 1 + usize::from(check.adjustment == Adjustment::Motion);
+                checks += 1;
+                fast += u64::from(rapid);
+                if check.state == MatchState::Matched {
+                    exposure += u64::from(check.adjustment == Adjustment::Exposure);
+                    motion += u64::from(check.adjustment == Adjustment::Motion);
+                }
             }
             let participant = |id, manual| {
                 profiles
@@ -451,11 +461,18 @@ pub(super) fn track(
         let mut subjects = Vec::new();
         for (t, signal) in tracks.iter().zip(signals) {
             let m = memory.entry(t.id).or_default();
+            if signal.identity.is_none() && m.match_state == MatchState::Matched {
+                // A duplicate profile claim or an expired name requires
+                // two new detections, just like a lost visual track.
+                m.consensus = Consensus::default();
+                m.match_state = MatchState::NoMatch;
+            }
             m.observe_identity(at, &signal.identity);
             faces.push(Face {
                 track: t.id,
                 name: signal.label(),
                 profile: signal.identity.as_ref().and_then(|x| x.profile),
+                match_state: m.match_state,
                 rect: t.face.rect,
                 probability: 0.,
                 uncertain: t.ambiguous,
@@ -472,6 +489,13 @@ pub(super) fn track(
                     since: t.since,
                 });
             }
+        }
+        // Do not publish a result from an old gallery after a correction,
+        // disconnection or a change to recognition settings. No model
+        // inference takes place while the identity lock is held.
+        let ids = shared.identities.lock();
+        if ids.revision != revision {
+            continue;
         }
         if do_av {
             let usable = fresh_detection(last_detection, at) && usable_view(&frame);
@@ -504,6 +528,10 @@ pub(super) fn track(
         if let Some(enc) = encoder.as_ref() {
             s.metrics.encoder = enc.label().into();
         }
+        s.metrics.face_checks += checks;
+        s.metrics.fast_face_checks += fast;
+        s.metrics.exposure_matches += exposure;
+        s.metrics.motion_matches += motion;
         s.faces = faces;
     }
     Ok(())
@@ -825,6 +853,7 @@ mod tests {
             since,
             at,
             name: "Person 1".into(),
+            match_state: MatchState::Idle,
             rect: Default::default(),
             profile: None,
             probability: 0.,
@@ -855,6 +884,43 @@ mod tests {
             assert_eq!(faces.each_ref().map(|f| f.uncertain), [unsure; 2]);
             assert_eq!(faces.map(|f| f.probability), [a, b]);
         }
+    }
+
+    #[test]
+    fn changing_the_gallery_withdraws_automatic_names_immediately() {
+        let engine = Engine {
+            shared: Arc::new(Shared::new(&Settings::default())),
+            worker: None,
+        };
+        let gallery = vec![face_recognition::Profile {
+            id: 7,
+            name: "Test".into(),
+            enabled: true,
+            samples: vec![],
+        }];
+        engine.update_profiles(gallery.clone(), true);
+        let mut f = face(120, 970);
+        f.match_state = MatchState::Matched;
+        f.name = "Test".into();
+        f.profile = Some(7);
+        let mut temp = face(120, 970);
+        temp.track = 2;
+        temp.name = "Temporary".into();
+        engine.shared.monitor.write().faces = vec![f, temp];
+        engine
+            .shared
+            .identities
+            .lock()
+            .manual
+            .insert(2, Assignment::Temporary("Temporary".into()));
+        let version = engine.shared.identities.lock().revision;
+        engine.update_profiles(Vec::new(), false);
+        let s = engine.monitor();
+        assert_eq!(s.faces[0].name, "Person 1");
+        assert_eq!(s.faces[0].profile, None);
+        assert_eq!(s.faces[0].match_state, MatchState::Idle);
+        assert_eq!(s.faces[1].name, "Temporary");
+        assert!(engine.shared.identities.lock().revision > version);
     }
 
     #[test]
