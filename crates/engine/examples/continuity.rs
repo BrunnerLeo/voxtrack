@@ -120,6 +120,14 @@ impl Score {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Light {
+    Steady,
+    Noise,
+    Cold,
+    Dark,
+}
+
 struct Lab {
     dir: PathBuf,
     detector: Detector,
@@ -247,7 +255,10 @@ impl Lab {
                 ensure!(result.state != MatchState::Unavailable, "Face model error");
                 checks += 1;
                 if result.state == MatchState::Matched {
-                    light += usize::from(result.adjustment == Adjustment::Exposure);
+                    light += usize::from(matches!(
+                        result.adjustment,
+                        Adjustment::Exposure | Adjustment::VerifiedExposure
+                    ));
                     motion += usize::from(result.adjustment == Adjustment::Motion);
                 }
             }
@@ -268,6 +279,171 @@ impl Lab {
         }
         Ok(())
     }
+    // Start in ordinary light to establish the name, then leave the same
+    // person in the dim scene. Also try this after starting in dim light.
+    // Run the same measurement with an unenrolled person in the picture.
+    fn steady(&mut self, gallery: &[Profile], clip: &str, known: bool, test: Light) -> Result<()> {
+        let mut file = File::open(self.dir.join(format!("{clip}.rgb")))?;
+        let mut tracker = Tracker::default();
+        let mut live = Consensus::default();
+        let mut key = None;
+        let mut next = 0;
+        let mut noise = 51u32;
+        let (mut visible, mut named, mut changes, mut checks) = (0, 0, 0, 0);
+        let mut before = false;
+        for i in 0..FRAMES {
+            let at = i * 40;
+            if at < next {
+                continue;
+            }
+            next += 83;
+            let mut rgb = vec![0; BYTES];
+            file.seek(SeekFrom::Start(i * BYTES as u64))?;
+            file.read_exact(&mut rgb)?;
+            if at >= 1800 || test == Light::Cold {
+                for pixel in rgb.as_chunks_mut::<3>().0 {
+                    let offset = if test == Light::Noise {
+                        // Deterministic luminance jitter, shared by R, G and B.
+                        noise = noise.wrapping_mul(1664525).wrapping_add(1013904223);
+                        (noise >> 29) as f32 - 3.5
+                    } else {
+                        0.
+                    };
+                    let gain = if test == Light::Dark { 0.14 } else { 0.22 };
+                    for x in pixel {
+                        *x = (*x as f32 * gain + offset).round().clamp(0., 255.) as u8;
+                    }
+                }
+            }
+            let frame = Frame::from_rgb(at, W, H, rgb)?;
+            let faces = self.detector.detect(&frame, 0.75)?;
+            let tracks = tracker.update(at, &faces);
+            let [track] = tracks.as_slice() else {
+                continue;
+            };
+            if track.ambiguous {
+                continue;
+            }
+            if key != Some((track.id, track.since)) {
+                key = Some((track.id, track.since));
+                live = Consensus::default();
+                before = false;
+            }
+            if live.due(at) {
+                let report = live.check(
+                    &mut self.encoder,
+                    &frame,
+                    &track.face,
+                    gallery,
+                    DEFAULT_THRESHOLD,
+                    true,
+                );
+                checks += 1;
+                ensure!(report.state != MatchState::Unavailable, "Face model error");
+            }
+            let current = live.current(at);
+            ensure!(
+                current.is_none_or(|hit| known && hit.id == gallery[0].id),
+                "An unenrolled person was named"
+            );
+            if at >= 1800 {
+                visible += 1;
+                named += usize::from(current.is_some());
+                changes += usize::from(before && current.is_none());
+            }
+            before = current.is_some();
+        }
+        println!(
+            "steady clip={clip} scene={test:?} named={named}/{visible} losses={changes} checks={checks}"
+        );
+        ensure!(visible >= 40 && checks >= 8, "Insufficient detections");
+        if known && matches!(test, Light::Steady | Light::Noise) {
+            ensure!(
+                named * 10 >= visible * 9,
+                "Name lost in sustained dim light"
+            );
+        }
+        Ok(())
+    }
+
+    // Even after several successful dim rechecks an unknown face, a
+    // disabled profile or a duplicate claim must clear the name at once.
+    fn sustained_controls(&mut self, gallery: &[Profile]) -> Result<()> {
+        let mut current = File::open(self.dir.join("en-return.rgb"))?;
+        let mut other = File::open(self.dir.join("de.rgb"))?;
+        let mut disabled = gallery[0].clone();
+        disabled.enabled = false;
+        let mut duplicate = gallery[0].clone();
+        duplicate.id = 2;
+        let contested = [gallery[0].clone(), duplicate];
+        let withdrawn = [disabled];
+        let mut passed = 0;
+        for (replacement, profiles) in [
+            (true, gallery),
+            (false, &withdrawn[..]),
+            (false, &contested[..]),
+        ] {
+            let mut live = Consensus::default();
+            let mut paired = 0;
+            for i in [0, 3, 15, 27, 39, 51, 63, 75] {
+                let at = i * 40;
+                let scene = if i < 15 { Scene::Original } else { Scene::Dim };
+                let frame = read(&mut current, i, at, scene)?;
+                let faces = self.detector.detect(&frame, 0.75)?;
+                ensure!(faces.len() == 1 && live.due(at), "Missing control face");
+                let check = live.check(
+                    &mut self.encoder,
+                    &frame,
+                    &faces[0],
+                    gallery,
+                    DEFAULT_THRESHOLD,
+                    true,
+                );
+                if check.state == MatchState::Matched
+                    && check.adjustment == Adjustment::VerifiedExposure
+                {
+                    paired += 1;
+                }
+            }
+            ensure!(
+                paired >= 2 && live.current(3480).is_some(),
+                "Need a confirmed dim reference"
+            );
+            let input = if replacement {
+                &mut other
+            } else {
+                &mut current
+            };
+            for i in (0..FRAMES).step_by(3) {
+                let frame = read(input, i, 3480, Scene::Dim)?;
+                let faces = self.detector.detect(&frame, 0.75)?;
+                let [face] = faces.as_slice() else {
+                    continue;
+                };
+                if face.score < 0.76 || face.rect.w < 42. || face.rect.h < 42. {
+                    continue;
+                }
+                let check = live.check(
+                    &mut self.encoder,
+                    &frame,
+                    face,
+                    profiles,
+                    DEFAULT_THRESHOLD,
+                    true,
+                );
+                ensure!(
+                    check.state != MatchState::Unavailable && live.current(3480).is_none(),
+                    "Retained name after reassessment"
+                );
+                passed += 1;
+                break;
+            }
+        }
+        ensure!(passed == 3, "Missing dim probes");
+        println!("prolonged_rejection_scenarios={passed} names_retained=0");
+        Ok(())
+    }
+
     // Two actual enrollments. A hard cut at a scheduled comparison
     // must lose the old name even if the tracker supplies the same ID.
     // The second half of each clip has no overlap with enrollment.
@@ -414,6 +590,7 @@ fn main() -> Result<()> {
     let gallery = [lab.enroll("en.rgb", 1)?];
     lab.swap(&gallery[0])?;
     lab.controls(&gallery)?;
+    lab.sustained_controls(&gallery)?;
     for known in [true, false] {
         for scene in [
             Scene::Original,
@@ -423,6 +600,15 @@ fn main() -> Result<()> {
             Scene::Vertical,
         ] {
             lab.compare(&gallery, known, scene)?;
+        }
+    }
+    let extended = env::var_os("VOXTRACK_TEST_EXTRA_LIGHT").is_some();
+    for clip in ["en-return", "de", "en20", "en36", "en75"] {
+        if !extended && !matches!(clip, "en-return" | "de") {
+            continue;
+        }
+        for test in [Light::Steady, Light::Noise, Light::Cold, Light::Dark] {
+            lab.steady(&gallery, clip, clip != "de", test)?;
         }
     }
     println!(

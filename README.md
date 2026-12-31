@@ -14,7 +14,7 @@ VoxTrack is a native Rust desktop app for local German and English transcription
 
 For solo recording, select [**One speaker**](docs/setup.md#label-a-single-speaker) before starting. To fix a saved transcript, click the [**Unknown** count](docs/setup.md#fix-unknown-lines) and confirm a label for those lines. Hover over an automatic **Unknown** label in a new recording to see [why VoxTrack held it back](docs/troubleshooting.md#why-a-line-says-unknown).
 
-If the box stays but your name disappears, hover over the face to see [what to check](docs/troubleshooting.md#when-the-box-stays-but-a-name-disappears). The **Speech** percentage measures speaking activity.
+If the box stays but your name disappears, hover over the face to see [what to check](docs/troubleshooting.md#when-the-box-stays-but-a-name-disappears). Start in clear light. If it fades, VoxTrack can recheck both the original and brightened views before keeping a name. The **Speech** percentage measures speaking activity.
 
 On a Radeon 860M, leave **Settings → Recognition → Vision backend** on **Automatic**. During Vulkan speech decoding, the CPU then checks faces and names while DirectML can still score speaking activity. See [the shared GPU measurements](benchmarks/README.md#face-tracking-during-vulkan-speech-in-018).
 

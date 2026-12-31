@@ -92,6 +92,16 @@ cargo test --frozen --release -p engine --features vulkan --test scenes -- live_
 
 A two-profile control enrolls from the first half of each source, switches twice on the same track using separate video frames, and checks both the initial withholding and the identity on subsequent comparisons. The rejection controls deliberately reuse a previously confirmed track for a different person, a disabled profile and two identical profiles. The first due comparison and two later comparisons must all withhold the name. The separate integration test uses a temporary enrollment, the preview worker, two changes to recognition permissions and re-enabling. It checks clearance, reacquisition and the unchanged number of stored samples. The test only writes licensed fixture data in its temporary folder.
 
+The steady-light trials hold the image at 22% brightness from 1.8 seconds onward. One variant adds deterministic noise of up to 3.5 intensity levels before rounding. Two more start in dim light or reduce brightness to 14%. Counts cover only the last 8.2 seconds. The extra rejection cases present a different face, a disabled profile and a duplicate after repeated matches in dim light. They must all clear the name on the first new comparison.
+
+For three additional non-overlapping views of the same participant, prepare the licensed input with the fixtures script’s **-ExtraLight** option. It also converts excerpts starting at 20, 36 and 75 seconds. Set **VOXTRACK_TEST_EXTRA_LIGHT** to **yes** while running the example above, then clear it. These are controlled changes to existing video. They do not measure error rates across people or real cameras.
+
+The separate **saved_profile_during_sustained_dim_light** recording test uses the same prepared later clip. It checks the name on the live box, the words attributed to the test profile, the reopened session, and the number of enrollment samples. The on-screen count and the saved-word count have different denominators. For a longer run, set **VOXTRACK_TEST_STEADY_REPEATS** to 1 through 720. Clear the variable after testing.
+
+~~~powershell
+cargo test --frozen --release -p engine --features vulkan --test scenes -- saved_profile_during_sustained_dim_light --exact --ignored --nocapture --test-threads=1
+~~~
+
 ## Extra competing-mouth controls
 
 The standard suite includes a 21-second test with two moving tiles. The extra command below checks three other pairings. Run it with the same model and fixture settings as above. It verifies the original media, refreshes the standard 9–19 s extracts, makes a temporary pair of inputs for each case and runs only the competition test. No further download is needed. It needs about 750 MB of temporary storage while scoring a composite.

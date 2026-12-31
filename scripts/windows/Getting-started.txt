@@ -62,6 +62,9 @@ https://github.com/BrunnerLeo/voxtrack/blob/main/docs/privacy.md
 https://github.com/BrunnerLeo/voxtrack/blob/main/docs/troubleshooting.md
 
 If the box stays and a saved name disappears, hover over the face.
+Start in clear light. If the light fades, a name can stay visible when
+both the original and brightened views still match. When the view is
+too dark, add light in front of you to confirm the name again.
 Checking means VoxTrack needs a second clear view. Check light or Move
 closer points to a problem with the image. For repeated No match, check
 Participants, then click the face to add samples with renewed consent.

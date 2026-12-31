@@ -4,7 +4,9 @@ use active_speaker::{Classifier, Crops, FRAMES, PERIOD, SAMPLES, smooth};
 use anyhow::Result;
 use common::{Ms, TrackId};
 use crossbeam_queue::ArrayQueue;
-use face_recognition::{Adjustment, Consensus, Encoder, MIN_SAMPLES, MatchState, consistent};
+use face_recognition::{
+    Adjustment, CheckBudget, Consensus, Encoder, MIN_SAMPLES, MatchState, consistent,
+};
 use face_tracking::{Detector, Track, Tracker};
 use std::{
     collections::HashMap,
@@ -411,6 +413,7 @@ pub(super) fn track(
         let mut signals = Vec::with_capacity(tracks.len());
         let can_check = detect && recognize && profiles.iter().any(|p| p.enabled);
         let mut encoded = 0;
+        let mut paired_light = 0u64;
         let (mut checks, mut fast, mut exposure, mut motion) = (0u64, 0u64, 0u64, 0u64);
         for t in tracks {
             let m = memory.entry(t.id).or_default();
@@ -429,20 +432,22 @@ pub(super) fn track(
                 && let Some(enc) = encoder.as_mut()
             {
                 let rapid = m.consensus.fast_check(at);
-                let check = m.consensus.check(
-                    enc,
-                    &frame,
-                    &t.face,
-                    &profiles,
-                    cfg.threshold,
-                    tracks.len() == 1 && !pressure,
-                );
+                let budget = CheckBudget::for_scene(tracks.len(), pressure);
+                let check =
+                    m.consensus
+                        .check(enc, &frame, &t.face, &profiles, cfg.threshold, budget);
                 m.match_state = check.state;
-                encoded += 1 + usize::from(check.adjustment == Adjustment::Motion);
+                encoded += 1 + usize::from(
+                    budget != CheckBudget::Single && check.adjustment != Adjustment::None,
+                );
                 checks += 1;
                 fast += u64::from(rapid);
                 if check.state == MatchState::Matched {
-                    exposure += u64::from(check.adjustment == Adjustment::Exposure);
+                    exposure += u64::from(matches!(
+                        check.adjustment,
+                        Adjustment::Exposure | Adjustment::VerifiedExposure
+                    ));
+                    paired_light += u64::from(check.adjustment == Adjustment::VerifiedExposure);
                     motion += u64::from(check.adjustment == Adjustment::Motion);
                 }
             }
@@ -553,6 +558,10 @@ pub(super) fn track(
         s.metrics.face_checks += checks;
         s.metrics.fast_face_checks += fast;
         s.metrics.exposure_matches += exposure;
+        s.metrics.paired_light_matches += paired_light;
+        if pressure {
+            s.metrics.limited_face_checks += checks;
+        }
         s.metrics.motion_matches += motion;
         s.faces = faces;
     }

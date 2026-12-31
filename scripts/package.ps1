@@ -8,6 +8,7 @@ param(
     [string] $Binaries,
     [string] $VerifyKit,
     [string] $VerifyFixtures,
+    [switch] $CompressChecks,
     [switch] $StreamZip,
     [switch] $FreshOutput
 )
@@ -93,7 +94,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Installer linking or validation failed.' }
     $zip = Join-Path $artifacts "$product.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($stage,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
-    & "$PSScriptRoot\verify-package.ps1" -Portable $stage -Zip $zip -Installer $msi -WorkDir $work -StreamZip:$StreamZip -VerifyKit $VerifyKit -VerifyFixtures $VerifyFixtures
+    & "$PSScriptRoot\verify-package.ps1" -Portable $stage -Zip $zip -Installer $msi -WorkDir $work -StreamZip:$StreamZip -CompressChecks:$CompressChecks -VerifyKit $VerifyKit -VerifyFixtures $VerifyFixtures
     $files = @(Get-ChildItem -LiteralPath $stage -File | Sort-Object -Property Name)
     if (-not $FreshOutput) {
         $dest = Join-Path $OutputDir $product

@@ -64,6 +64,8 @@ The box means VoxTrack is tracking a face. A saved name needs two clear matches.
 | No match | For a saved participant, click the face and choose the existing profile. With renewed consent, add four samples at your usual distance. Turn slightly as prompted. If several profiles look similar, choose the correct participant manually. |
 | Check model | Open **Models** and check SFace. Restore the packaged inference files if necessary. |
 
+Start in clear light so VoxTrack can confirm your name. If the room gets dimmer while you stay in view, VoxTrack can keep your name when the original and brightened views both match. This extra check runs with one face in view, even while speech processing is busy. It cannot introduce a name. If the box already says **Check light**, try turning toward a lamp so the camera gets a clear view again.
+
 For a temporary correction, click the face and choose **Use name for this track**. It applies while that track stays visible. If an automatic match is wrong, choose **Keep unnamed** or supply the right name. Existing transcript lines can be edited in History.
 
 **Speech** on the preview is the estimated speaking activity. Even a clearly recognized face can be a silent listener. Check [why a line says Unknown](#why-a-line-says-unknown) before changing recognition settings. Lowering the face threshold can admit incorrect names.

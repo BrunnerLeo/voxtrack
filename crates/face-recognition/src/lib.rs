@@ -62,6 +62,18 @@ pub struct Hit {
     pub confidence: f32,
 }
 
+impl Hit {
+    /// The unmodified crop must still lead for this participant. A weak
+    /// lead may use the short recovery window but cannot renew it.
+    fn dim_check(self, prior: ProfileId, threshold: f32) -> Option<Adjustment> {
+        (self.id == prior).then_some(if self.confidence >= threshold.max(DEFAULT_THRESHOLD) {
+            Adjustment::VerifiedExposure
+        } else {
+            Adjustment::Exposure
+        })
+    }
+}
+
 /// Average the two nearest enrolled samples. Require both a threshold and separation.
 pub fn identify(probe: &Embedding, profiles: &[Profile], threshold: f32) -> Option<Hit> {
     separated(probe, profiles).filter(|h| h.confidence >= threshold.clamp(0.38, 0.95))
@@ -125,7 +137,34 @@ pub enum Adjustment {
     #[default]
     None,
     Exposure,
+    /// Both raw and brightness-corrected views independently passed.
+    VerifiedExposure,
     Motion,
+}
+
+/// At most two encoder calls per detector tick, including when a single
+/// face needs help with exposure during an expensive speech decode.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CheckBudget {
+    Single,
+    Light,
+    Full,
+}
+
+impl CheckBudget {
+    pub fn for_scene(faces: usize, pressure: bool) -> Self {
+        match (faces, pressure) {
+            (1, false) => Self::Full,
+            (1, true) => Self::Light,
+            _ => Self::Single,
+        }
+    }
+}
+
+impl From<bool> for CheckBudget {
+    fn from(spare: bool) -> Self {
+        if spare { Self::Full } else { Self::Single }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -166,10 +205,11 @@ impl Consensus {
             return None;
         }
         let previous = self.current(at);
-        let adjusted = adjustment != Adjustment::None;
+        let direct = matches!(adjustment, Adjustment::None | Adjustment::VerifiedExposure);
         // An adjusted frame can only support a recent direct confirmation.
         // Never bootstrap recognition or move a name using processed pixels.
-        let hit = hit.filter(|h| !adjusted || previous.is_some_and(|p| p.id == h.id));
+        let hit = hit
+            .filter(|h| adjustment == Adjustment::None || previous.is_some_and(|p| p.id == h.id));
         if self.confirmed.is_some() && previous.is_none() {
             self.pending = None;
         }
@@ -180,7 +220,7 @@ impl Consensus {
                     .is_some_and(|last| (RECHECK_MS..=EXPIRE_MS).contains(&(at - last)))
         });
         if self.confirmed.is_some() {
-            if !adjusted {
+            if direct {
                 self.last_direct = Some(at);
             }
             self.retry_until = 0;
@@ -193,7 +233,7 @@ impl Consensus {
         self.pending = hit;
         self.last = Some(at);
         let rapid = (self.confirmed.is_none() && (hit.is_some() || at < self.retry_until))
-            || (adjusted && self.confirmed.is_some());
+            || (!direct && self.confirmed.is_some());
         self.next = at.saturating_add(if rapid { RECHECK_MS } else { CHECK_MS });
         self.confirmed
     }
@@ -208,7 +248,7 @@ impl Consensus {
     }
 
     /// Check only a real detection of this track. A single additional
-    /// inference is allowed for directional blur when there is spare capacity.
+    /// inference is allowed for lighting or, with spare capacity, motion.
     pub fn check(
         &mut self,
         encoder: &mut Encoder,
@@ -216,8 +256,9 @@ impl Consensus {
         face: &Detection,
         profiles: &[Profile],
         threshold: f32,
-        spare: bool,
+        budget: impl Into<CheckBudget>,
     ) -> FaceCheck {
+        let budget = budget.into();
         let trusted = self.current(frame.at);
         let mut report = FaceCheck::default();
         let probe = encoder.check_aligned(
@@ -225,7 +266,7 @@ impl Consensus {
             face,
             profiles,
             threshold,
-            (trusted, spare),
+            (trusted, budget),
             &mut report,
         );
         encoder.aligned.as_mut_slice().zeroize();
@@ -236,9 +277,25 @@ impl Consensus {
                 None
             }
         };
-        let matched = self.observe_check(frame.at, hit, report.adjustment);
+        self.finish_check(frame.at, hit, report, budget)
+    }
+
+    fn finish_check(
+        &mut self,
+        at: Ms,
+        hit: Option<Hit>,
+        mut report: FaceCheck,
+        budget: CheckBudget,
+    ) -> FaceCheck {
+        let matched = self.observe_check(at, hit, report.adjustment);
         if matched.is_some() {
             report.state = MatchState::Matched;
+            // Under load, use two checks on the same detection at the
+            // normal interval instead of a burst of single adjusted checks.
+            // A weak raw result still cannot extend the direct deadline.
+            if budget == CheckBudget::Light && report.adjustment == Adjustment::Exposure {
+                self.next = at.saturating_add(CHECK_MS);
+            }
         } else if self.pending.is_some() {
             report.state = MatchState::Checking;
         } else if report.state == MatchState::Idle {
@@ -388,7 +445,7 @@ impl Encoder {
         face: &Detection,
         profiles: &[Profile],
         threshold: f32,
-        (trusted, spare): (Option<Hit>, bool),
+        (trusted, budget): (Option<Hit>, CheckBudget),
         report: &mut FaceCheck,
     ) -> Result<Option<Hit>> {
         let Ok(view) = self.align(frame, face) else {
@@ -401,14 +458,26 @@ impl Encoder {
         }
         if !view.usable() {
             report.state = MatchState::Lighting;
-            if trusted.is_none()
-                || !view
-                    .gain()
-                    .is_some_and(|gain| brighten(&mut self.aligned, gain))
-            {
+            let (Some(prior), Some(gain)) = (trusted, view.gain()) else {
+                return Ok(None);
+            };
+            // Only a new match on unmodified pixels can refresh the direct
+            // observation. The brightened crop still has to pass below.
+            let adjustment = if budget != CheckBudget::Single {
+                let Some(raw) = separated(&self.forward()?, profiles) else {
+                    return Ok(None);
+                };
+                let Some(mode) = raw.dim_check(prior.id, threshold) else {
+                    return Ok(None);
+                };
+                mode
+            } else {
+                Adjustment::Exposure
+            };
+            if !brighten(&mut self.aligned, gain) {
                 return Ok(None);
             }
-            report.adjustment = Adjustment::Exposure;
+            report.adjustment = adjustment;
         } else {
             let normal = separated(&self.forward()?, profiles);
             if normal.is_some_and(|hit| hit.confidence >= threshold) {
@@ -419,7 +488,7 @@ impl Encoder {
             let (Some(prior), Some(leader)) = (trusted, normal) else {
                 return Ok(None);
             };
-            if !spare
+            if budget != CheckBudget::Full
                 || leader.id != prior.id
                 || leader.confidence < (threshold - 0.08).max(0.38)
                 || view.inside * 20 < N * 19
@@ -592,6 +661,101 @@ mod tests {
             assert_eq!(c.observe(2800, hit(2)), hit(2));
             assert!(c.observe_check(3250, None, kind).is_none());
         }
+    }
+
+    #[test]
+    fn dim_recheck_preserves_the_threshold_and_rejects_a_different_leader() {
+        let raw = Hit {
+            id: 1,
+            confidence: 0.63,
+        };
+        assert_eq!(raw.dim_check(1, 0.63), Some(Adjustment::VerifiedExposure));
+        assert_eq!(raw.dim_check(1, 0.64), Some(Adjustment::Exposure));
+        assert_eq!(raw.dim_check(2, 0.52), None);
+        let weak = Hit {
+            confidence: 0.51,
+            ..raw
+        };
+        assert_eq!(weak.dim_check(1, 0.4), Some(Adjustment::Exposure));
+        let p = profile(1, 0);
+        let q = profile(2, 0);
+        assert!(separated(&unit(0), &[p, q]).is_none());
+    }
+
+    #[test]
+    fn dim_recheck_needs_a_prior_name_and_cannot_pass_it_to_another_face() {
+        let mut c = Consensus::default();
+        let kind = Adjustment::VerifiedExposure;
+        assert!(c.observe_check(0, hit(1), kind).is_none());
+        assert!(c.observe_check(150, hit(1), kind).is_none());
+        assert!(c.observe(300, hit(1)).is_none());
+        assert_eq!(c.observe(450, hit(1)), hit(1));
+        for at in (900..=4500).step_by(450) {
+            assert!(c.due(at));
+            assert_eq!(c.observe_check(at, hit(1), kind), hit(1));
+            assert!(!c.due(at + RECHECK_MS));
+        }
+        assert_eq!(c.observe_check(4950, hit(2), kind), None);
+        assert!(c.current(4950).is_none());
+        assert!(c.observe(5100, hit(2)).is_none());
+        assert_eq!(c.observe(5250, hit(2)), hit(2));
+        // A failed second pass withdraws the name even with recent evidence.
+        assert_eq!(c.observe_check(5700, None, kind), None);
+        assert!(c.current(5700).is_none());
+        assert!(c.observe(6000, hit(2)).is_none());
+        assert_eq!(c.observe(6150, hit(2)), hit(2));
+        assert!(c.observe_check(7351, hit(2), kind).is_none());
+    }
+
+    #[test]
+    fn an_adjusted_result_alone_cannot_extend_a_two_pass_confirmation() {
+        let mut c = Consensus::default();
+        assert!(c.observe(0, hit(1)).is_none());
+        assert_eq!(c.observe(120, hit(1)), hit(1));
+        assert_eq!(
+            c.observe_check(600, hit(1), Adjustment::VerifiedExposure),
+            hit(1)
+        );
+        assert_eq!(c.observe_check(1050, hit(1), Adjustment::Exposure), hit(1));
+        assert!(c.due(1170));
+        assert_eq!(c.observe_check(1770, hit(1), Adjustment::Exposure), hit(1));
+        assert!(c.current(1801).is_none());
+    }
+
+    #[test]
+    fn one_face_can_renew_in_dim_light_during_deferred_transcription_work() {
+        assert_eq!(CheckBudget::for_scene(0, true), CheckBudget::Single);
+        assert_eq!(CheckBudget::for_scene(1, false), CheckBudget::Full);
+        assert_eq!(CheckBudget::for_scene(1, true), CheckBudget::Light);
+        for n in 2..6 {
+            for pressure in [true, false] {
+                assert_eq!(CheckBudget::for_scene(n, pressure), CheckBudget::Single);
+            }
+        }
+        let mut c = Consensus::default();
+        c.observe(0, hit(1));
+        c.observe(120, hit(1));
+        let check = |c: &mut Consensus, at, adjustment| {
+            assert!(c.due(at));
+            let report = FaceCheck {
+                adjustment,
+                ..FaceCheck::default()
+            };
+            c.finish_check(at, hit(1), report, CheckBudget::Light).state
+        };
+        // One 2.5 s deferral exceeds the 1.2 s maximum age of direct evidence.
+        for at in (620..=3120).step_by(500) {
+            assert_eq!(
+                check(&mut c, at, Adjustment::VerifiedExposure),
+                MatchState::Matched
+            );
+            assert!(!c.due(at + CHECK_MS - 1));
+        }
+        for at in [3620, 4120] {
+            assert_eq!(check(&mut c, at, Adjustment::Exposure), MatchState::Matched);
+            assert!(!c.due(at + CHECK_MS - 1));
+        }
+        assert!(c.current(4321).is_none());
     }
 
     #[test]

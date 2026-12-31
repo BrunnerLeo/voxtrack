@@ -2,6 +2,48 @@
 
 These local measurements describe the test machine and the specified inputs. Room acoustics, speaker visibility, input gain, thermal limits, drivers and concurrent work can change the results.
 
+## Keeping a confirmed name during sustained dim light in 0.1.9
+
+A visible box can outlast the name inside it. In 0.1.8 an adjusted image could support a recent match for 1.2 seconds. With sustained dim light the original image often missed the brightness check even when the face was still visible. The name then expired.
+
+With one unambiguous face in view, 0.1.9 also checks the raw image when the dim crop has enough contrast and is almost entirely in frame. Only a fresh match on both the original and brightened views can renew that name. Each check requires a clear lead and a score at least as high as both the user threshold and 0.52. A brightened image alone still expires. New names require two clear detections in ordinary light. See [recognition details](../docs/architecture.md) and [test instructions](../tests/README.md#face-name-continuity).
+
+### Controlled lighting changes
+
+Four ten-second excerpts of one participant came from the same licensed English source at 20, 36, 75 and 125 seconds. Enrollment used a separate excerpt at 9 seconds. For each trial, the comparison counted unambiguous face detections over the last 8.2 seconds. The detector ran at a requested 12 Hz with a 0.52 recognition threshold. The same trial code was applied to the original 0.1.8 implementation and to 0.1.9. The 0.1.8 control also reproduced all 12 original comparison lines. The table shows named detections over visible detections.
+
+| Light after 1.8 seconds | 0.1.8 CPU | 0.1.9 CPU | 0.1.9 DirectML |
+| --- | ---: | ---: | ---: |
+| 22% of original intensity | 48/396 | 396/396 | 396/396 |
+| 22% with added noise | 48/396 | 396/396 | 396/396 |
+| 14% of original intensity | 48/396 | 180/396 | 180/396 |
+| 22% from the first frame | 0/396 | 0/396 | 0/396 |
+| Different person, all four conditions | 0/260 | 0/260 | 0/260 |
+
+In each 22% trial starting in good light, same-track name losses fell from four to zero. At 14% each clip still lost the name once. When starting in dim light the known participant stayed unnamed. The other-person control used the German clip. Each 0.1.9 provider also cleared the label on the first new comparison after a switch to an unknown face, a disabled profile or a duplicate profile following sustained dim light. Two enrolled profiles exchanged places twice on a deliberately reused track. Each change withheld the name on the first check and all nine subsequent confirmations were correct.
+
+These exposures are controlled changes to real footage. They do not model every sensor, pose or light source. Detections from the same person in adjacent frames are correlated. None of these fractions is a population accuracy estimate. A face match supplies no proof of speech. VoxTrack can display the right name and still withhold the speaker of a word.
+
+### Keeping the name while transcribing
+
+An early 0.1.9 build restricted each face to one comparison when speech processing fell behind. In the first licensed scene suite the name disappeared during the sustained-light test. Only 71 of 200 sampled dim views kept the label. The other 12 scenarios passed. A longer run reproduced the loss 4.84 seconds into the clip. With only one face in view, the final build keeps the paired lighting check available even when speech processing is busy. Motion sharpening still waits for spare capacity.
+
+The recording test ran three ten-second passes in real time using Whisper Small, English, Higher accuracy, Vulkan speech, CPU detection and recognition, and DirectML active speaker detection. The camera input was a file. Each sample counted a different timestamp with one unambiguous box. A loss means that the same tracked box went from named to unnamed.
+
+| Measurement | Early build | Final build |
+| --- | ---: | ---: |
+| Named views while dim | 451/580 | 567/567 |
+| Named views overall | 567/712 | 696/698 |
+| Losses on the same track | 1 | 0 |
+| Words with the saved name | 49/82 | 67/82 |
+| Words with a visible speaker | 67/82 | 67/82 |
+| Unknown words | 15/82 | 15/82 |
+| Skipped video updates | 0 | 1 |
+| Audio drops and speech windows lost | 0 | 0 |
+| Time to finish after capture | 1.21 s | 1.39 s |
+
+The two runs sampled different numbers of updates. Both processed 750 input video frames and 1,875 audio frames. The saved session matched the in-memory result on reopening. The name now covers all 67 words with a visible speaker in this run. The same 15-word count remained unassigned because speaker attribution needs separate evidence. All 13 licensed scenarios passed on the final build, including the ten-second test with 185 of 185 sampled dim views named.
+
 ## Face tracking during Vulkan speech in 0.1.8
 
 On the ThinkPad, a long speech operation on the Radeon 860M can delay a face check long enough for a track to expire. With **Automatic** vision and speech actually running on that GPU through Vulkan, VoxTrack now runs YuNet and SFace on the CPU. Light-ASD can still use DirectML. Preview has no speech decoder. Explicit vision choices and other graphics processors keep their previous behavior.

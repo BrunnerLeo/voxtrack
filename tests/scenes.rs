@@ -258,24 +258,7 @@ fn live_name_survives_dim_bursts_but_clears_on_opt_out() -> Result<()> {
     let id = lab.enroll(None)?;
     let gallery = identity_store::Store::open(&lab.cfg.storage)?.list()?;
     ensure!(gallery.len() == 1 && gallery[0].id == id);
-    let source = lab.fixtures.join("en-return");
-    let stem = lab.root.path().join("dim-preview");
-    fs::copy(source.with_extension("wav"), stem.with_extension("wav"))?;
-    let mut input = BufReader::new(File::open(source.with_extension("rgb"))?);
-    let mut output = BufWriter::new(File::create(stem.with_extension("rgb"))?);
-    let mut rgb = vec![0; STRIDE];
-    let dim = |at: u64| at >= 1800 && (at - 1800) % 2000 < 760;
-    for i in 0..250 {
-        input.read_exact(&mut rgb)?;
-        if dim(i * 40) {
-            for value in &mut rgb {
-                *value = (*value as f32 * 0.22).round() as u8;
-            }
-        }
-        output.write_all(&rgb)?;
-    }
-    output.flush()?;
-    drop(output);
+    let stem = dim_clip(&lab, Lighting::Bursts)?;
     lab.cfg.recognize = true;
     let mut e = lab.start(&stem, false)?;
     let began = Instant::now();
@@ -299,7 +282,7 @@ fn live_name_survives_dim_bursts_but_clears_on_opt_out() -> Result<()> {
         {
             last = Some(f.at);
             ensure!(f.profile.is_none() || f.profile == Some(id));
-            if step == 0 && dim(f.at) {
+            if step == 0 && Lighting::Bursts.dim(f.at) {
                 dark += 1;
                 exposed += usize::from(f.profile == Some(id));
             }
@@ -351,13 +334,65 @@ fn live_name_survives_dim_bursts_but_clears_on_opt_out() -> Result<()> {
     );
     if let Some(value) = env::var_os("VOXTRACK_TEST_RETURN_REPEATS") {
         let repeats: u32 = value.to_str().context("Specify a repeat count")?.parse()?;
-        saved_return::measure(&lab, &stem, id, repeats)?;
+        saved_return::measure(&lab, &stem, id, repeats, Lighting::Bursts)?;
     }
     let after = identity_store::Store::open(&lab.cfg.storage)?.list()?;
     ensure!(
         after.len() == 1 && after[0].samples.len() == gallery[0].samples.len(),
         "Preview modified the enrollment"
     );
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum Lighting {
+    Bursts,
+    Steady,
+}
+impl Lighting {
+    fn dim(self, at: u64) -> bool {
+        at >= 1800 && (matches!(self, Self::Steady) || (at - 1800) % 2000 < 760)
+    }
+}
+
+fn dim_clip(lab: &Lab, lighting: Lighting) -> Result<PathBuf> {
+    let source = lab.fixtures.join("en-return");
+    let stem = lab.root.path().join("dim-preview");
+    fs::copy(source.with_extension("wav"), stem.with_extension("wav"))?;
+    let mut input = BufReader::new(File::open(source.with_extension("rgb"))?);
+    let mut output = BufWriter::new(File::create(stem.with_extension("rgb"))?);
+    let mut rgb = vec![0; STRIDE];
+    for i in 0..250 {
+        input.read_exact(&mut rgb)?;
+        if lighting.dim(i * 40) {
+            for value in &mut rgb {
+                *value = (*value as f32 * 0.22).round() as u8;
+            }
+        }
+        output.write_all(&rgb)?;
+    }
+    output.flush()?;
+    drop(output);
+    Ok(stem)
+}
+
+#[test]
+#[ignore = "licensed later excerpt and local models"]
+fn saved_profile_during_sustained_dim_light() -> Result<()> {
+    let mut lab = Lab::new()?;
+    lab.cfg.threshold = face_recognition::DEFAULT_THRESHOLD;
+    lab.cfg.detection_hz = 12;
+    let id = lab.enroll(None)?;
+    lab.cfg.recognize = true;
+    let stem = dim_clip(&lab, Lighting::Steady)?;
+    let repeats = match env::var_os("VOXTRACK_TEST_STEADY_REPEATS") {
+        Some(n) => n.to_str().context("Specify a repeat count")?.parse()?,
+        None => 1,
+    };
+    saved_return::measure(&lab, &stem, id, repeats, Lighting::Steady)?;
+    let gallery = identity_store::Store::open(&lab.cfg.storage)?.list()?;
+    ensure!(gallery.len() == 1 && gallery[0].id == id);
+    ensure!(gallery[0].samples.len() == face_recognition::MIN_SAMPLES);
     Ok(())
 }
 

@@ -10,7 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) fn measure(lab: &Lab, stem: &Path, id: ProfileId, repeats: u32) -> Result<()> {
+pub(super) fn measure(
+    lab: &Lab,
+    stem: &Path,
+    id: ProfileId,
+    repeats: u32,
+    lighting: super::Lighting,
+) -> Result<()> {
     ensure!(
         (1..=720).contains(&repeats),
         "Choose 1 to 720 ten-second passes"
@@ -60,12 +66,24 @@ pub(super) fn measure(lab: &Lab, stem: &Path, id: ProfileId, repeats: u32) -> Re
                 && !matched
             {
                 losses += 1;
+                if losses == 1 {
+                    println!(
+                        "first_loss ms={} state={:?} checks={} limited={} light={} paired={} skips={}",
+                        f.at,
+                        f.match_state,
+                        m.face_checks,
+                        m.limited_face_checks,
+                        m.exposure_matches,
+                        m.paired_light_matches,
+                        m.dropped_video
+                    );
+                }
             }
             if previous.is_none_or(|(track, at, _)| track != key || at != f.at) {
                 visible += 1;
                 named += u64::from(matched);
                 let local = f.at % 10_000;
-                if local >= 1_800 && (local - 1_800) % 2_000 < 760 {
+                if lighting.dim(local) {
                     dark += 1;
                     dark_named += u64::from(matched);
                 }
@@ -116,7 +134,7 @@ pub(super) fn measure(lab: &Lab, stem: &Path, id: ProfileId, repeats: u32) -> Re
         }
     }
     println!(
-        "return_final ms={} wall_ms={} repeats={repeats} named={named}/{visible} dim={dark_named}/{dark} losses={losses} assigned={assigned}/{words} visual={} unknown={} off={} checks={} quick={} light={} video={} audio={} skips={} audio_drops={} window_drops={} peak={} depth={} drain_ms={} model={} speech={} detector={} encoder={} speaker={}",
+        "return_final ms={} wall_ms={} repeats={repeats} named={named}/{visible} dim={dark_named}/{dark} losses={losses} assigned={assigned}/{words} visual={} unknown={} off={} checks={} quick={} light={} video={} audio={} skips={} audio_drops={} window_drops={} peak={} depth={} drain_ms={} model={} speech={} detector={} encoder={} speaker={} limited={} paired={}",
         s.elapsed,
         begin.elapsed().as_millis(),
         m.attribution.visible,
@@ -137,8 +155,11 @@ pub(super) fn measure(lab: &Lab, stem: &Path, id: ProfileId, repeats: u32) -> Re
         m.engine,
         m.detector,
         m.encoder,
-        m.speaker
+        m.speaker,
+        m.limited_face_checks,
+        m.paired_light_matches
     );
+    ensure!(m.paired_light_matches <= m.exposure_matches && m.limited_face_checks <= m.face_checks);
     ensure!(m.dropped_audio == 0 && m.dropped_windows == 0 && m.depth == 0);
     ensure!(
         m.audio_frames == 625 * u64::from(repeats) && m.camera_frames == 250 * u64::from(repeats)

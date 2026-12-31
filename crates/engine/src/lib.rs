@@ -78,6 +78,10 @@ pub struct Metrics {
     pub face_checks: u64,
     pub fast_face_checks: u64,
     pub exposure_matches: u64,
+    /// Dim checks that also passed directly on the original image.
+    pub paired_light_matches: u64,
+    /// Subset of all name checks while speech was backlogged.
+    pub limited_face_checks: u64,
     pub motion_matches: u64,
     pub first_partial_ms: Option<Ms>,
     pub first_final_ms: Option<Ms>,

@@ -8,6 +8,7 @@ param(
     [string] $WorkDir = [IO.Path]::GetTempPath(),
     [string] $VerifyKit,
     [string] $VerifyFixtures,
+    [switch] $CompressChecks,
     [switch] $StreamZip
 )
 $ErrorActionPreference = 'Stop'
@@ -17,7 +18,16 @@ if ($VerifyKit) {
     $VerifyFixtures = (Resolve-Path -LiteralPath $VerifyFixtures).Path
 }
 $check = Join-Path $WorkDir ("check-" + [guid]::NewGuid().ToString('N'))
-[IO.Directory]::CreateDirectory($check) | Out-Null
+# Only the new extraction folder inherits NTFS compression. Do not alter
+# existing test directories, the installer or the files being shipped.
+$testDir = New-Item -ItemType Directory -Path $check -ErrorAction Stop
+if ($CompressChecks) {
+    & "$env:SystemRoot\System32\compact.exe" /C /Q $testDir.FullName | Out-Null
+    $testDir.Refresh()
+    if ($LASTEXITCODE -ne 0 -or -not ($testDir.Attributes -band [IO.FileAttributes]::Compressed)) {
+        throw 'Use an NTFS work folder that supports compression or omit -CompressChecks.'
+    }
+}
 $zipRoot = Join-Path $check 'portable'
 $msiRoot = Join-Path $check 'administrative image'
 # Verify one flat, versioned directory. Reject missing, extra, duplicate

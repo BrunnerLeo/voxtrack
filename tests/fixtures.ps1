@@ -6,6 +6,7 @@ param(
     [string] $FFmpeg = 'ffmpeg.exe',
     [switch] $Download,
     [switch] $Meeting,
+    [switch] $ExtraLight,
     [switch] $TestCompetition,
     [switch] $StressCompetition
 )
@@ -41,6 +42,11 @@ foreach ($lang in @('de','en')) {
 }
 # A separate excerpt from the same source, disjoint from the enrollment frames.
 ConvertTo-VoxFixture 'en' 125 (Join-Path $Folder 'en-return')
+if ($ExtraLight) {
+    foreach ($start in 20,36,75) {
+        ConvertTo-VoxFixture 'en' $start (Join-Path $Folder "en$start")
+    }
+}
 if ($Meeting) {
     # Two fixed tiles over one minute. Keep the inactive face still. Each
     # soundtrack has its own one-second trailing pause, including at the seam.
