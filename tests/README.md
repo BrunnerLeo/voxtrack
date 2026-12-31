@@ -20,6 +20,8 @@ cargo run --frozen --release -p inference --example models -- install $env:VOXTR
 cargo test --frozen --release -p engine --features vulkan --test scenes -- --ignored --nocapture --test-threads=1
 .\tests\desktop.ps1
 .\tests\desktop.ps1 -Compact -Profiles
+.\tests\desktop.ps1 -Selectors
+.\tests\desktop.ps1 -Compact -Selectors
 ```
 
 Use a dedicated fixture directory. The script checks source hashes, then regenerates `en.rgb`, `en.wav`, `de.rgb`, `de.wav`, `en-return.rgb` and `en-return.wav` there. The three pairs together use about 519 MB. Omit `-Download` when the originals are already present. The main extracts use seconds 9–19 of the published sources. The returning participant test uses seconds 125–135 of the English video. All three are converted to RGB24 at 640×360 and 25 FPS, and paired with 16 kHz mono PCM. Test composites use crops, frozen frames, different lighting, digital silence, generated white noise, alternating audio and a two-input mix. The standard scene composites and test identities live in temporary directories. The optional one-minute benchmark composite stays in the dedicated fixture directory. The scripts do not publish audio, video, screenshots, names or embeddings.
@@ -31,6 +33,8 @@ Use a dedicated fixture directory. The script checks source hashes, then regener
 - The [scikit-image astronaut fixture](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut) is a public-domain NASA photograph. It serves as a static distractor and a numerical provider comparison.
 
 ## What the tests check
+
+- `-Selectors` runs two separate desktop processes. The first selects devices, a model, language, transcription mode and export format, exercises a late install result and retries a failed save. The second checks the saved choices against the same isolated settings file. The device list is supplied by the test. This mode avoids physical capture, model downloads, and the normal storage folder. Check `reopened/result.json` for `restart_verified`.
 
 - A temporary gallery exercises an explicit consent rejection, four-sample enrollment, additional samples, recognition in a fresh engine, disabled recognition, a different unseen subject, a renamed participant, WAV alignment and deletion. This is a functional test of the matching pipeline. No population error rate follows from a same-source match.
 - The restart control enrolls a participant on the first English excerpt. A fresh test process copies the closed, protected test database into its own temporary directory. It compares a later, non-overlapping excerpt of that person with the other subject in the same frame. The test checks both live identity matches and saved words, clears the gallery copy and runs a new negative preview. The two appearances come from the same source video. Different lighting, days or cameras are outside this control.

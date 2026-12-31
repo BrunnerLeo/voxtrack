@@ -71,6 +71,7 @@ pub struct Desktop {
     dialog: Option<Dialog>,
     toast: Option<(String, bool, Instant)>,
     config_dirty: Option<Instant>,
+    save_failed: bool,
     fps: (Instant, u32, f32),
     active_input: Vec<f32>,
     last_meter: Instant,
@@ -138,6 +139,7 @@ impl Desktop {
             dialog: None,
             toast: None,
             config_dirty: None,
+            save_failed: false,
             fps: (Instant::now(), 0, 0.),
             active_input: vec![0.; 42],
             last_meter: Instant::now(),
@@ -202,13 +204,28 @@ impl Desktop {
     fn error(&mut self, e: impl std::fmt::Display) {
         self.toast = Some((format!("{e:#}"), true, Instant::now()));
     }
+    fn model_changed(&mut self) {
+        // A pending import may finish after a newer choice in Studio or Settings.
+        if let Some(transfer) = &mut self.transfer {
+            transfer.activate = false;
+        }
+        self.cache.clear();
+        self.dirty();
+    }
     fn dirty(&mut self) {
         self.config_dirty = Some(Instant::now());
+        self.save_failed = false;
     }
     fn persist(&mut self) {
-        self.config_dirty = None;
-        if let Err(e) = self.cfg.save(&self.cfg_path) {
-            self.error(e);
+        match self.cfg.save(&self.cfg_path) {
+            Ok(()) => {
+                self.config_dirty = None;
+                self.save_failed = false;
+            }
+            Err(e) => {
+                self.save_failed = true;
+                self.error(format!("Could not save your settings. {e:#}"));
+            }
         }
     }
     fn theme_toggle(&mut self, ctx: &Context) {
@@ -288,9 +305,10 @@ impl Desktop {
     }
     fn tick(&mut self, ctx: &Context) {
         self.events(ctx);
-        if self
-            .config_dirty
-            .is_some_and(|t| t.elapsed() >= Duration::from_millis(350))
+        if !self.save_failed
+            && self
+                .config_dirty
+                .is_some_and(|t| t.elapsed() >= Duration::from_millis(180))
         {
             self.persist();
         }
@@ -387,7 +405,7 @@ impl Desktop {
         if busy {
             ctx.request_repaint();
         } else if self.transfer.is_some()
-            || self.config_dirty.is_some()
+            || (self.config_dirty.is_some() && !self.save_failed)
             || self.toast.is_some()
             || self.dialog.is_some()
         {
@@ -498,6 +516,10 @@ impl eframe::App for Desktop {
             Page::Settings => self.settings(ui, body),
             Page::History => self.history(ui, body),
             Page::Review => self.review_page(ui, body),
+        }
+        // A change can arrive after this frame's tick, immediately before idle.
+        if self.config_dirty.is_some() && !self.save_failed {
+            ui.ctx().request_repaint_after(Duration::from_millis(180));
         }
         self.message_overlay(ui, body);
         self.dialogs(ui.ctx());

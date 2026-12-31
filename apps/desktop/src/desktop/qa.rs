@@ -1,6 +1,7 @@
 //! Native-render smoke test. Compiled only with the explicit "qa" feature.
 //! Every session uses a licensed replay and an isolated, newly created folder.
 use super::*;
+mod selectors;
 use anyhow::ensure;
 use std::{env, fs};
 pub(super) struct Review {
@@ -11,6 +12,8 @@ pub(super) struct Review {
     due: Instant,
     done: Arc<AtomicBool>,
     static_only: bool,
+    selectors: bool,
+    reopen: bool,
     profiles: bool,
     frames: Vec<f32>,
     captured: bool,
@@ -26,12 +29,27 @@ impl Review {
         let dir = PathBuf::from(dir);
         ensure!(dir.is_absolute(), "Use an absolute QA path");
         fs::create_dir(&dir).context("Use an unused QA output folder")?;
-        *path = dir.join("settings.json");
-        Settings {
-            storage: dir.join("data"),
-            ..Default::default()
+        let selectors = env::var_os("VOXTRACK_QA_SELECTORS").is_some();
+        let reopen = selectors && env::var_os("VOXTRACK_QA_REOPEN").is_some();
+        if reopen {
+            let previous = dir.parent().context("Missing selector output")?;
+            ensure!(
+                previous.join("result.json").is_file(),
+                "First launch did not finish"
+            );
+            *path = previous.join("settings.json");
+            ensure!(
+                Settings::load(path)?.storage == previous.join("data"),
+                "Expected isolated selector settings"
+            );
+        } else {
+            *path = dir.join("settings.json");
+            Settings {
+                storage: dir.join("data"),
+                ..Default::default()
+            }
+            .save(path)?;
         }
-        .save(path)?;
         let stem =
             PathBuf::from(env::var_os("VOXTRACK_FIXTURES").context("Set VOXTRACK_FIXTURES")?)
                 .join("en");
@@ -47,7 +65,11 @@ impl Review {
         if !static_only {
             replay.validate(true)?;
         }
-        let hold_storage = Some(storage::acquire(&dir.join("data"))?);
+        let hold_storage = if reopen {
+            None
+        } else {
+            Some(storage::acquire(&dir.join("data"))?)
+        };
         Ok(Some(Self {
             hold_storage,
             replay: Some(replay),
@@ -57,6 +79,8 @@ impl Review {
             due: Instant::now() + Duration::from_millis(450),
             done: Arc::new(AtomicBool::new(true)),
             static_only,
+            selectors,
+            reopen,
             profiles: env::var_os("VOXTRACK_QA_PROFILES").is_some() && !static_only,
             frames: vec![],
             captured: false,
@@ -164,6 +188,9 @@ impl Desktop {
             q.captured = false;
             q.due = Instant::now() + Duration::from_millis(220);
             return Ok(());
+        }
+        if q.selectors && q.index < 99 {
+            return self.exercise_selectors(ctx, q);
         }
         match q.index {
             0 => {
@@ -568,7 +595,7 @@ impl Desktop {
             _ => {
                 let mut dts = q.frames.clone();
                 dts.sort_unstable_by(f32::total_cmp);
-                let mut data = serde_json::json!({"frames":dts.len(),"lines":self.transcript.rows.len(),"gallery_verified":q.profiles});
+                let mut data = serde_json::json!({"frames":dts.len(),"lines":self.transcript.rows.len(),"gallery_verified":q.profiles,"selectors_verified":q.selectors,"restart_verified":q.reopen});
                 if !dts.is_empty() {
                     data["mean_fps"] =
                         serde_json::json!(dts.len() as f32 / dts.iter().sum::<f32>());

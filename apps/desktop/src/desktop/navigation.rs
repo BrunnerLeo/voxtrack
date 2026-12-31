@@ -145,7 +145,6 @@ impl Desktop {
         ui.painter().rect_filled(footer, 0, p.panel);
         hline(ui, footer, footer.top(), p.line);
         let y = footer.center().y;
-        let m = &self.monitor.metrics;
         let busy = self.run.is_some();
         let active = busy && matches!(self.monitor.phase, Phase::Recording | Phase::Preview);
         let mut x = footer.left() + pad;
@@ -177,14 +176,34 @@ impl Desktop {
         } else {
             "Ready"
         };
-        single(
-            ui,
-            rect(x + 17., y - 12., if compact { 156. } else { 193. }, 24.),
-            status,
-            regular(12.),
-            if warning.is_some() { p.orange } else { p.dim },
-        );
+        if self.save_failed {
+            if button(
+                ui,
+                p,
+                rect(x, y - 14., 171., 28.),
+                "retry-settings",
+                ic::ARROWS_CLOCKWISE,
+                "Retry saving settings",
+                Kind::Danger,
+            )
+            .clicked()
+            {
+                self.persist();
+                if !self.save_failed {
+                    self.notify("Settings saved");
+                }
+            }
+        } else {
+            single(
+                ui,
+                rect(x + 17., y - 12., if compact { 156. } else { 193. }, 24.),
+                status,
+                regular(12.),
+                if warning.is_some() { p.orange } else { p.dim },
+            );
+        }
         x += if compact { 180. } else { 216. };
+        let m = &self.monitor.metrics;
         let engine = if m.engine.is_empty() {
             "—"
         } else {

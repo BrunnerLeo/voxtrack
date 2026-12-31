@@ -869,6 +869,7 @@ impl Desktop {
         self.storage_error = None;
         self.cfg = next;
         self.config_dirty = None;
+        self.save_failed = false;
         self.cache.clear();
         self.sample_target = None;
         self.transcript = Transcript::default();

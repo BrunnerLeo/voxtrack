@@ -232,8 +232,7 @@ impl Desktop {
                             .clicked()
                     {
                         self.cfg.model = id.clone();
-                        self.cache.clear();
-                        self.dirty();
+                        self.model_changed();
                     }
                     let end = r.right() - 4.;
                     if installed {
@@ -251,8 +250,7 @@ impl Desktop {
                             .clicked()
                             {
                                 self.cfg.model = id.clone();
-                                self.cache.clear();
-                                self.dirty();
+                                self.model_changed();
                             }
                         } else {
                             icon(ui, pos2(x + 8., y), ic::CHECK_CIRCLE, 17., p.mint);
@@ -369,27 +367,9 @@ impl Desktop {
                     "Speech model",
                     "Choose a model to install or use in Studio.",
                 );
-                let entries = CATALOG
-                    .iter()
-                    .filter(|e| e.role == "Speech")
-                    .map(|m| {
-                        (
-                            m.id.clone(),
-                            format!(
-                                "{}{}",
-                                m.title,
-                                if self.installed(&m.id) {
-                                    ""
-                                } else {
-                                    "  ·  Not installed"
-                                }
-                            ),
-                        )
-                    })
-                    .collect::<Vec<_>>();
+                let entries = self.model_options(true);
                 if select(ui, p, r, "model", "", &mut self.cfg.model, &entries) {
-                    self.cache.clear();
-                    changed = true;
+                    self.model_changed();
                 }
                 let r = row(
                     ui,

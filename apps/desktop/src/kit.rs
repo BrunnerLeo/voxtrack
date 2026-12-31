@@ -199,7 +199,7 @@ pub fn panel(ui: &Ui, r: Rect, p: Theme) {
         .rect(r, 14, p.panel, Stroke::new(1., p.line), StrokeKind::Inside);
 }
 pub fn hit(ui: &Ui, r: Rect, id: impl Hash + std::fmt::Debug) -> Response {
-    #[cfg(feature = "qa")]
+    #[cfg(any(test, feature = "qa"))]
     ui.ctx()
         .data_mut(|d| d.insert_temp(Id::unique(("qa-rect", &id)), r));
     ui.interact(r, ui.make_persistent_id(id), Sense::click())
@@ -345,73 +345,9 @@ pub fn toggle(
     clicked
 }
 
-pub fn select<T: PartialEq + Clone>(
-    ui: &mut Ui,
-    p: Theme,
-    r: Rect,
-    id: impl Hash + std::fmt::Debug,
-    glyph: &str,
-    value: &mut T,
-    options: &[(T, String)],
-) -> bool {
-    let response = hit(ui, r, id);
-    let label = options
-        .iter()
-        .find(|(k, _)| k == value)
-        .map_or("Device unavailable", |x| x.1.as_str());
-    ui.painter().rect(
-        r,
-        8,
-        if response.hovered() {
-            p.high
-        } else {
-            p.surface
-        },
-        Stroke::new(1., p.line),
-        StrokeKind::Inside,
-    );
-    let mut pad = 13.;
-    if !glyph.is_empty() {
-        icon(ui, pos2(r.left() + 21., r.center().y), glyph, 18., p.dim);
-        pad = 40.;
-    }
-    single(
-        ui,
-        at(r, pad, 0., r.width() - pad - 34., r.height()),
-        label,
-        regular(13.),
-        p.fg,
-    );
-    icon(
-        ui,
-        pos2(r.right() - 18., r.center().y),
-        ic::CARET_DOWN,
-        13.,
-        p.muted,
-    );
-    let mut changed = false;
-    egui::Popup::menu(&response)
-        .width(r.width().max(170.))
-        .show(|ui| {
-            egui::ScrollArea::vertical()
-                .max_height(275.)
-                .show(ui, |ui| {
-                    ui.set_min_width((r.width() - 16.).max(156.));
-                    ui.spacing_mut().item_spacing.y = 2.;
-                    for (choice, title) in options {
-                        if ui
-                            .selectable_label(*value == *choice, title.as_str())
-                            .clicked()
-                        {
-                            *value = choice.clone();
-                            changed = true;
-                            ui.close();
-                        }
-                    }
-                });
-        });
-    changed
-}
+mod selector;
+pub use selector::select;
+
 pub fn edit(
     ui: &mut Ui,
     p: Theme,
@@ -471,3 +407,6 @@ pub fn section(ui: &mut Ui, height: f32) -> Rect {
 pub fn uv() -> Rect {
     Rect::from_min_max(pos2(0., 0.), pos2(1., 1.))
 }
+
+#[cfg(test)]
+mod selector_tests;

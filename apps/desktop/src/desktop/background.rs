@@ -22,6 +22,7 @@ pub(super) struct Progress {
     pub count: usize,
 }
 pub(super) struct Transfer {
+    pub activate: bool,
     pub progress: Arc<Mutex<Progress>>,
     pub cancel: Arc<AtomicBool>,
 }
@@ -63,16 +64,17 @@ impl Desktop {
                     }
                 }
                 Message::Installed(result) => {
-                    self.transfer = None;
+                    let activate = self.transfer.take().is_some_and(|t| t.activate);
                     self.refresh_models();
                     match result {
                         Ok(ids) => {
-                            if let Some(id) = ids
-                                .iter()
-                                .find(|id| catalog::entry(id).is_ok_and(|e| e.role == "Speech"))
+                            if activate
+                                && let Some(id) = ids
+                                    .iter()
+                                    .find(|id| catalog::entry(id).is_ok_and(|e| e.role == "Speech"))
                             {
                                 self.cfg.model = id.clone();
-                                self.dirty();
+                                self.model_changed();
                             }
                             self.notify("Installation complete. Files verified.");
                         }
@@ -112,6 +114,7 @@ impl Desktop {
             ..Default::default()
         }));
         self.transfer = Some(Transfer {
+            activate: true,
             progress: progress.clone(),
             cancel: cancel.clone(),
         });

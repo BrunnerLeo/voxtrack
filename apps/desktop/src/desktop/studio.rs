@@ -22,6 +22,39 @@ impl Desktop {
         );
         options
     }
+    pub(super) fn model_options(&self, detail: bool) -> Vec<(String, String)> {
+        CATALOG
+            .iter()
+            .filter(|m| m.role == "Speech")
+            .map(|m| {
+                let label = if detail && !self.installed(&m.id) {
+                    format!("{}  ·  Not installed", m.title)
+                } else {
+                    m.title.clone()
+                };
+                (m.id.clone(), label)
+            })
+            .collect()
+    }
+    fn choose_camera(&mut self, ui: &mut Ui, r: Rect) -> bool {
+        // Audio only is a mode. Keep the hardware ID for the next preview.
+        let mut list = self
+            .camera_options()
+            .into_iter()
+            .map(|(id, name)| (Some(id), name))
+            .collect::<Vec<_>>();
+        list.push((None, "Audio only".into()));
+        let mut current = self.cfg.use_camera.then(|| self.cfg.camera.id.clone());
+        if !select(ui, self.theme, r, "camera-pick", "", &mut current, &list) {
+            return false;
+        }
+        self.cfg.use_camera = current.is_some();
+        if let Some(id) = current {
+            self.cfg.camera.id = id;
+        }
+        self.dirty();
+        true
+    }
     pub(super) fn studio(&mut self, ui: &mut Ui, area: Rect) {
         let p = self.theme;
         let busy = self.run.is_some();
@@ -105,23 +138,34 @@ impl Desktop {
                 self.start(true);
             }
         }
-        let language = match self.cfg.language {
-            Language::Auto => "Auto-detect",
-            Language::English => "English",
-            Language::German => "German",
-        };
-        let lang = rect(action.left() - 169., y - 18., 157., 36.);
-        if lang.left() > x + 5. {
-            if busy {
-                icon(ui, pos2(lang.left() + 22., y), ic::TRANSLATE, 17., p.dim);
-                let name =
-                    if self.cfg.language == Language::Auto && !self.monitor.language.is_empty() {
-                        format!("Auto · {}", self.monitor.language.to_uppercase())
-                    } else {
-                        language.into()
-                    };
-                text(ui, pos2(lang.left() + 40., y), name, regular(13.), p.dim);
-            } else if select(
+        let locked = busy && self.monitor.phase != Phase::Preview;
+        let lang_width = if big { 157. } else { 132. };
+        let lang = rect(action.left() - lang_width - 10., y - 18., lang_width, 36.);
+        let width = (lang.left() - x - 18.).min(235.);
+        if locked {
+            let name = if self.cfg.language == Language::Auto && !self.monitor.language.is_empty() {
+                format!("Auto · {}", self.monitor.language.to_uppercase())
+            } else {
+                language_options()
+                    .into_iter()
+                    .find(|(k, _)| *k == self.cfg.language)
+                    .map(|(_, label)| label)
+                    .unwrap_or_default()
+            };
+            single(ui, lang, &name, regular(13.5), p.dim);
+            if width > 105.
+                && let Ok(entry) = catalog::entry(&self.cfg.model)
+            {
+                single(
+                    ui,
+                    rect(lang.left() - width - 10., lang.top(), width, lang.height()),
+                    &entry.title,
+                    regular(13.5),
+                    p.dim,
+                );
+            }
+        } else {
+            if select(
                 ui,
                 p,
                 lang,
@@ -132,27 +176,20 @@ impl Desktop {
             ) {
                 self.dirty();
             }
-        }
-        if lang.left() - x > 205. {
-            let model = if ready {
-                catalog::entry(&self.cfg.model).map_or("Whisper", |m| m.title.as_str())
-            } else {
-                "No speech model"
-            };
-            let model_button = rect(lang.left() - 190., y - 18., 178., 36.);
-            if button(
-                ui,
-                p,
-                model_button,
-                "open-models",
-                ic::CUBE,
-                model,
-                Kind::Plain,
-            )
-            .on_hover_text("Manage local models")
-            .clicked()
-            {
-                self.set_page(Page::Models);
+            if width > 100. {
+                let b = rect(lang.left() - width - 10., lang.top(), width, lang.height());
+                let entries = self.model_options(false);
+                if select(
+                    ui,
+                    p,
+                    b,
+                    "studio-model",
+                    if width > 190. { ic::CUBE } else { "" },
+                    &mut self.cfg.model,
+                    &entries,
+                ) {
+                    self.model_changed();
+                }
             }
         }
         let body = rect(area.left(), area.top() + h, area.width(), area.height() - h);
@@ -209,37 +246,8 @@ impl Desktop {
             } else if self.monitor.camera_ok {
                 ui.painter().circle_filled(stop.center(), 4., p.mint);
             }
-        } else if self.cfg.use_camera {
-            let mut list = options.clone();
-            list.push(("__off".into(), "No camera · audio only".into()));
-            if select(
-                ui,
-                p,
-                col,
-                "camera-pick",
-                "",
-                &mut self.cfg.camera.id,
-                &list,
-            ) {
-                if self.cfg.camera.id == "__off" {
-                    self.cfg.camera.id.clear();
-                    self.cfg.use_camera = false;
-                }
-                self.dirty();
-            }
-        } else if button(
-            ui,
-            p,
-            col,
-            "use-camera",
-            ic::VIDEO_CAMERA,
-            "Enable camera",
-            Kind::Subtle,
-        )
-        .clicked()
-        {
-            self.cfg.use_camera = true;
-            self.dirty();
+        } else {
+            self.choose_camera(ui, col);
         }
         let reserved = if area.height() < 460. { 137. } else { 165. };
         let preview = at(
